@@ -10,6 +10,8 @@ import { spawn } from 'node:child_process';
 import { scan, clean, busyNow } from './core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// The only files, besides the page itself, that the server will hand out.
+const ASSETS = { 'hero.webp': 'image/webp', 'serif.woff2': 'font/woff2', 'sans.woff2': 'font/woff2', 'sans-bold.woff2': 'font/woff2' };
 const threadsFile = (session) => path.join(session, 'threads.json');
 const readThreads = (session) => { try { return JSON.parse(fs.readFileSync(threadsFile(session), 'utf8')); } catch { return {}; } };
 
@@ -72,7 +74,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
 
   const server = http.createServer(async (req, res) => {
     const send = (code, body, type = 'application/json') => {
-      res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+      res.writeHead(code, { 'content-type': Buffer.isBuffer(body) ? type : `${type}; charset=utf-8`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
       res.end(type === 'application/json' ? JSON.stringify(body) : body);
     };
     try {
@@ -84,7 +86,9 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
       const state = () => ({ ...latest, threads: readThreads(session), hasReport: !!report, history });
 
       if (req.method === 'GET') {
-        if (url.pathname === '/') return send(200, fs.readFileSync(path.join(here, 'page.html'), 'utf8'), 'text/html');
+        if (url.pathname === '/') return send(200, fs.readFileSync(path.join(here, 'page.html'), 'utf8').replaceAll('__TOKEN__', token), 'text/html');
+        const asset = url.pathname.startsWith('/assets/') ? url.pathname.slice('/assets/'.length) : '';
+        if (Object.hasOwn(ASSETS, asset)) return send(200, fs.readFileSync(path.join(here, 'assets', asset)), ASSETS[asset]);
         if (url.pathname === '/state') return send(200, state());
         if (url.pathname === '/report' && report) return send(200, report, 'text/html');
         return send(404, { error: 'not found' });

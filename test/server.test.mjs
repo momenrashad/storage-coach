@@ -138,3 +138,16 @@ test('removing your own files needs the second confirmation', async (t) => {
   const second = await (await post('/clean', { ids: [id], confirm: true, confirmYours: true })).json();
   assert.equal(second.results[0].status, 'trashed');
 });
+
+test('pictures and fonts are served from a fixed list, with the token', async (t) => {
+  const { get, base, app } = await boot(t);
+  const page = await (await get('/')).text();
+  assert.ok(!page.includes('__TOKEN__'));
+  assert.ok(page.includes(`assets/hero.webp?t=${app.token}`));
+  const image = await get('/assets/hero.webp');
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('content-type'), 'image/webp');
+  assert.equal((await get('/assets/serif.woff2')).headers.get('content-type'), 'font/woff2');
+  assert.equal((await fetch(`${base}/assets/hero.webp`)).status, 403);
+  for (const bad of ['/assets/..%2Fserver.mjs', '/assets/FONTS-LICENSE.txt', '/assets/nope.webp']) assert.equal((await get(bad)).status, 404, bad);
+});

@@ -5,12 +5,15 @@
 <link rel="icon" href="data:,">
 <title>Storage Coach</title>
 <style>
-  /* Series colours validated for colour-blind separation in both modes. */
-  :root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#17181c;--mute:#5f636d;--line:#e4e6eb;--accent:#1f5fd6;--on:#fff;
-    --safe:#1baf7a;--careful:#eb6834;--yours:#2a78d6;--other:#b9bdc6;--free:#e9ebef;
+  @font-face{font-family:CoachSerif;src:url(assets/serif.woff2?t=__TOKEN__) format("woff2");font-display:swap}
+  @font-face{font-family:CoachSans;src:url(assets/sans.woff2?t=__TOKEN__) format("woff2");font-weight:400;font-display:swap}
+  @font-face{font-family:CoachSans;src:url(assets/sans-bold.woff2?t=__TOKEN__) format("woff2");font-weight:500 700;font-display:swap}
+  /* Light only by design. Chart colours checked for colour-blind separation. */
+  :root{color-scheme:light;--bg:#F4EFE6;--card:#FBF8F2;--band:#EFE8DB;--ink:#1B1A17;--mute:#6B665C;--line:#E2DACB;
+    --accent:#1B1A17;--on:#FBF8F2;--key:#C0401B;
+    --safe:#459F70;--careful:#D49A3E;--yours:#8F7AC8;--other:#CFC5B1;--free:#ECE6D9;
+    --serif:CoachSerif,Georgia,serif;
     --ease-out:cubic-bezier(.23,1,.32,1);--ease-drawer:cubic-bezier(.32,.72,0,1)}
-  @media (prefers-color-scheme:dark){:root{--bg:#111216;--card:#1a1c22;--ink:#eceef2;--mute:#9ba0ab;--line:#2b2e37;--accent:#7aa7ff;--on:#101217;
-    --safe:#199e70;--careful:#d95926;--yours:#3987e5;--other:#5a5f6b;--free:#2b2e37}}
   *{box-sizing:border-box}
   [hidden]{display:none!important}
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
@@ -28,7 +31,7 @@
   .chart{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-top:12px}
   svg.donut{width:150px;height:150px;flex:none}
   svg.donut circle{outline:none;transition:stroke-width 160ms var(--ease-out)}
-  svg.donut circle:hover,svg.donut circle:focus-visible{stroke-width:9}
+  svg.donut circle:hover,svg.donut circle:focus-visible{stroke-width:6.5}
   svg.donut text.mid{fill:var(--ink);font-size:4.8px;font-weight:700} svg.donut text.sub{font-size:3.4px}
   .keys{list-style:none;margin:0;padding:0;flex:1;min-width:150px}
   .keys li{display:flex;align-items:center;gap:2px;font-size:13px;padding:2px 0;font-variant-numeric:tabular-nums}
@@ -93,6 +96,53 @@
   button.busy:disabled{opacity:.8;cursor:progress}
   @keyframes spin{to{transform:rotate(1turn)}}
   @keyframes pulse{50%{opacity:.35}}
+  body{font:14.5px/1.5 CoachSans,system-ui,sans-serif}
+  h1,h2,.headline{font-family:var(--serif);font-weight:400}
+  h1{font-size:42px;line-height:1;letter-spacing:-.015em}
+  h2{font-size:23px;line-height:1.15}
+  .results h3{font-family:inherit}
+  .card{border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:18px;padding:20px}
+  .list{padding:0}
+  button{border-radius:99px;border-color:var(--ink);background:transparent;padding:7px 16px;min-height:36px}
+  button.main{background:var(--key);border-color:var(--key);color:#fff;font-weight:600}
+  button.link{color:var(--ink);text-decoration:underline;text-underline-offset:3px;min-height:0;padding:2px 0}
+  .barrow{border:0;border-radius:10px;min-height:0;padding:5px 4px}
+  .chips button{border-color:var(--line);background:#fff;min-height:0;padding:5px 12px}
+  input[type=text]{background:#fff;border-radius:12px}
+  :focus-visible{outline:2px solid var(--key);outline-offset:2px}
+  .item.picked{background:var(--band)}
+  .item.found{outline-color:var(--key)}
+  .hero{display:flex;align-items:center;justify-content:flex-end;min-height:340px;border-radius:18px;margin-top:12px;background:#E9DECB url(assets/hero.webp?t=__TOKEN__) left center/cover;box-shadow:inset 0 0 0 1px var(--line)}
+  .hero>div{width:48%;padding:20px 26px 20px 0}
+  .headline{font-size:clamp(36px,5vw,50px);line-height:1.02;letter-spacing:-.015em}
+  #chat{background:var(--band) url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22240%22%20height%3D%22240%22%20fill%3D%22none%22%20stroke%3D%22%23CDC2A9%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M14%2024h14l5%206h21v26H14z%22%2F%3E%3Crect%20x%3D%2292%22%20y%3D%2214%22%20width%3D%2240%22%20height%3D%2228%22%20rx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22123%22%20cy%3D%2228%22%20r%3D%223%22%2F%3E%3Cpath%20d%3D%22M100%2028h12%22%2F%3E%3Cpath%20d%3D%22M180%2046h30a10%2010%200%200%200%200-20%2015%2015%200%200%200-29-3%2012%2012%200%200%200-1%2023z%22%2F%3E%3Cpath%20d%3D%22M52%2082h18l10%2010v28H52z%22%2F%3E%3Cpath%20d%3D%22M70%2082v10h10%22%2F%3E%3Cpath%20d%3D%22M146%2078l-16%2028M120%20100l20%2012-8%2016-26-14z%22%2F%3E%3Cpath%20d%3D%22M184%2096h28l-3%2030h-22zM180%2096h36M192%2090h12%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%22146%22%20width%3D%2240%22%20height%3D%2230%22%20rx%3D%224%22%2F%3E%3Cpath%20d%3D%22M20%20170l11-12%209%208%207-6%209%2010%22%2F%3E%3Ccircle%20cx%3D%22116%22%20cy%3D%22164%22%20r%3D%2218%22%2F%3E%3Cpath%20d%3D%22M116%20146v18h18%22%2F%3E%3Crect%20x%3D%22170%22%20y%3D%22152%22%20width%3D%2244%22%20height%3D%2228%22%20rx%3D%223%22%2F%3E%3Cpath%20d%3D%22M162%20186h60%22%2F%3E%3Cpath%20d%3D%22M78%20196v24M68%20210l10%2010%2010-10M64%20228h28%22%2F%3E%3Cpath%20d%3D%22M146%20210l8%208%2016-18%22%2F%3E%3Cpath%20d%3D%22M214%2058l3%207%207%203-7%203-3%207-3-7-7-3%207-3z%22%2F%3E%3Cpath%20d%3D%22M36%20106l2%205%205%202-5%202-2%205-2-5-5-2%205-2z%22%2F%3E%3C%2Fsvg%3E") repeat}
+  #chat header{background:var(--card)}
+  #chat header b{font-family:var(--serif);font-size:21px;font-weight:400}
+  .bubble{background:#fff;box-shadow:inset 0 0 0 1px var(--line);border-radius:18px 18px 18px 6px}
+  .bubble{box-shadow:0 1px 1px rgb(27 26 23/.12)}
+  .bubble.you{background:#D9EDDF;color:var(--ink);border-radius:18px 18px 6px 18px}
+  #log .mute{background:var(--card);border-radius:10px;padding:4px 8px}
+  #say{background:#fff;margin:10px;border-radius:22px;border:0;box-shadow:inset 0 0 0 1px var(--line),0 6px 18px rgb(27 26 23/.08);padding:6px 6px 6px 8px}
+  #say input[type=text]{border:0}
+  #say button.main{background:var(--ink);border-color:var(--ink)}
+  footer{background:var(--card)}
+  dialog{border-radius:18px} dialog h2{margin-bottom:10px}
+  dialog::backdrop{background:rgb(27 26 23/.28)}
+  svg.donut text.mid{font-family:var(--serif);font-weight:400;font-size:7px}
+  @media (max-width:700px){.hero{display:block;min-height:0;padding-top:150px;background-size:auto 190px;background-position:left top;background-repeat:no-repeat;background-color:var(--card)} .hero>div{width:auto;padding:52px 20px 20px}}
+  /* Soft bars on a quiet track; charts ease in once, when the page first opens. */
+  .barrow span:nth-child(2){background:var(--band);border-radius:99px}
+  .barrow i{height:10px;border-radius:99px;transform-origin:left}
+  @media (prefers-reduced-motion:no-preference){
+    body.intro svg.donut circle{animation:sweep 800ms var(--ease-out) backwards}
+    body.intro .barrow i{animation:grow 700ms var(--ease-out) backwards}
+    body.intro path.line{stroke-dasharray:100;animation:draw 900ms var(--ease-out) backwards}
+    body.intro path.area{animation:appear 900ms var(--ease-out) backwards}
+  }
+  @keyframes sweep{from{stroke-dasharray:0 100}}
+  @keyframes grow{from{transform:scaleX(0)}}
+  @keyframes draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+  @keyframes appear{from{opacity:0}}
   @media (prefers-reduced-motion:reduce){ .dots i{animation-name:pulse} .busy::before{animation:pulse 1s ease-in-out infinite}}
   @media (prefers-reduced-motion:reduce){*{transition-property:opacity,visibility,background-color,border-color!important} button:active,dialog,.bubble{transform:none!important} #chat{transform:none;opacity:0} body.chatting #chat{opacity:1}}
 </style>
@@ -196,7 +246,7 @@ function donut(title, parts, middle, under) {
     const share = 100 * bytes / total;
     if (bytes > 0) {
       const length = Math.max(share - 0.7, 0.5); // the rest is the gap between slices
-      const slice = svg('circle', { cx: 21, cy: 21, r: 15.9155, fill: 'none', stroke: 'var(--' + key + ')', 'stroke-width': 7,
+      const slice = svg('circle', { cx: 21, cy: 21, r: 15.9155, fill: 'none', stroke: 'var(--' + key + ')', 'stroke-width': 5,
         'stroke-dasharray': length + ' ' + (100 - length), 'stroke-dashoffset': 25 - before, tabindex: 0 });
       tip(slice, name + ': ' + gb(bytes) + ' (' + Math.round(share) + '%)');
       ring.append(slice);
@@ -213,10 +263,10 @@ function summary() {
   const sum = (tier) => state.items.filter((i) => i.tier === tier).reduce((n, i) => n + i.bytes, 0);
   const found = b.safe + b.careful + b.yours;
   return el('div', {},
-    el('div', { className: 'card summary' },
+    el('div', { className: 'hero summary' }, el('div', {},
       el('p', { className: 'headline', textContent: gb(disk.free) + ' free of ' + gb(disk.total) }),
       el('p', { textContent: sum('safe') + sum('careful') < 1e6 ? 'There is little left to clear safely. The room is in the items only you can decide on.'
-        : 'You can clear up to ' + gb(sum('safe')) + ' safely, and up to ' + gb(sum('careful')) + ' more if you reinstall projects later.' })),
+        : 'You can clear up to ' + gb(sum('safe')) + ' safely, and up to ' + gb(sum('careful')) + ' more if you reinstall projects later.' }))),
     el('div', { className: 'donuts' },
       donut('What fills your disk', PARTS.map(([key, name]) => [key, name, b[key]]), Math.round(100 * (disk.total - disk.free) / disk.total) + '%', 'used'),
       donut('What the scan found', GROUPS.map(([key, name]) => [key, name, b[key]]), gb(found), 'in total')));
@@ -259,7 +309,17 @@ function trend() {
   const chart = svg('svg', { viewBox: '0 0 ' + W + ' ' + (H + 4), role: 'img', 'aria-label': 'Free space from ' + gb(points[0].free) + ' to ' + gb(points[points.length - 1].free) });
   for (const v of [0, max / 2, max])
     chart.append(svg('line', { x1: L, x2: W - 8, y1: y(v), y2: y(v), stroke: 'var(--line)' }), svg('text', { x: 0, y: y(v) + 4 }, gb(v)));
-  chart.append(svg('polyline', { points: points.map((p, i) => x(i) + ',' + y(p.free)).join(' '), fill: 'none', stroke: 'var(--yours)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  // Flat tangents at every point: the curve never rises or dips beyond a real reading.
+  const curve = points.map((p, i) => {
+    if (!i) return 'M' + x(0) + ',' + y(p.free);
+    const half = (x(i) - x(i - 1)) / 2;
+    return 'C' + (x(i - 1) + half) + ',' + y(points[i - 1].free) + ' ' + (x(i) - half) + ',' + y(p.free) + ' ' + x(i) + ',' + y(p.free);
+  }).join(' ');
+  chart.append(
+    svg('defs', {}, svg('linearGradient', { id: 'fade', x1: 0, y1: 0, x2: 0, y2: 1 },
+      svg('stop', { offset: 0, 'stop-color': 'var(--yours)', 'stop-opacity': 0.28 }), svg('stop', { offset: 1, 'stop-color': 'var(--yours)', 'stop-opacity': 0 }))),
+    svg('path', { d: curve + ' L' + x(points.length - 1) + ',' + y(0) + ' L' + x(0) + ',' + y(0) + ' Z', fill: 'url(#fade)', class: 'area' }),
+    svg('path', { d: curve, fill: 'none', stroke: 'var(--yours)', 'stroke-width': 2.5, 'stroke-linecap': 'round', pathLength: 100, class: 'line' }));
   const when = (p) => new Date(p.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   points.forEach((p, i) => {
     chart.append(svg('circle', { cx: x(i), cy: y(p.free), r: 4, fill: 'var(--yours)', stroke: 'var(--card)', 'stroke-width': 2 }));
@@ -515,6 +575,8 @@ $('rescan').onclick = async () => {
   try {
     state = await api('/state');
     busy($('disk'), false);
+    document.body.classList.add('intro');
+    setTimeout(() => document.body.classList.remove('intro'), 1000);
     render();
     renderChat();
     let seen = JSON.stringify(state.threads);

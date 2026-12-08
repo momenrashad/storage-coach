@@ -21,6 +21,10 @@ Type `/storage-coach` in Claude Code. A page opens on your own computer with a d
 | **Careful** | `node_modules`, `.venv`, `.next` | Deleted. Reinstall before running that project. |
 | **Yours** (risky) | Large items inside Pictures, Documents, Downloads and others; virtual computers | Locked: view only. If you unlock it, ticked items move to the Trash after you type DELETE. Whole folders and photo or music libraries never unlock. |
 
+## Look
+
+Warm paper colours, an AI-generated linen still-life, and a doodle chat wallpaper. Fonts (Instrument Serif, Bricolage Grotesque, [SIL Open Font License](assets/FONTS-LICENSE.txt)) are bundled, so the page loads nothing from the internet.
+
 ## Install
 
 Needs macOS, [Node.js](https://nodejs.org) 18.15 or newer, and [Claude Code](https://claude.com/claude-code).

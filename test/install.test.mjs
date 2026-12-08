@@ -17,7 +17,8 @@ test('install gives a working copy, can be repeated, and can be removed', () => 
   const again = run(dir);
   assert.equal(again.status, 0);
   assert.match(again.stdout, /\/storage-coach/);
-  assert.deepEqual(fs.readdirSync(dest).sort(), ['SKILL.md', 'core.mjs', 'install.mjs', 'page.html', 'server.mjs']);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ['SKILL.md', 'assets', 'core.mjs', 'install.mjs', 'page.html', 'server.mjs']);
+  assert.ok(fs.existsSync(path.join(dest, 'assets/hero.webp')));
   assert.match(spawnSync(process.execPath, [path.join(dest, 'server.mjs')], { encoding: 'utf8' }).stdout, /usage/);
   assert.equal(run(dir, '--uninstall').status, 0);
   assert.ok(!fs.existsSync(dest));
