@@ -216,7 +216,10 @@ export function clean(ids, { home = os.homedir(), busy = busyNow, practice = fal
     try {
       return { id, title: item.title, where: item.where, bytes, ...cleanOne(home, item, held, practice) };
     } catch (e) {
-      return { id, title: item.title, where: item.where, bytes, status: 'failed', note: e.code || e.message };
+      const note = ['EACCES', 'EPERM'].includes(e.code)
+        ? 'Your Mac refused permission, so some or all of it was left in place.'
+        : `Something went wrong, so some or all of it was left in place (${e.code || e.message}).`;
+      return { id, title: item.title, where: item.where, bytes, status: 'failed', note };
     }
   });
   return { practice, freeBefore, freeAfter: disk(home).free, results, at: new Date().toISOString() };

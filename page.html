@@ -6,7 +6,7 @@
 <title>Storage Coach</title>
 <style>
   /* Series colours validated for colour-blind separation in both modes. */
-  :root{--bg:#f5f6f8;--card:#fff;--ink:#17181c;--mute:#5f636d;--line:#e4e6eb;--accent:#1f5fd6;--on:#fff;
+  :root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#17181c;--mute:#5f636d;--line:#e4e6eb;--accent:#1f5fd6;--on:#fff;
     --safe:#1baf7a;--careful:#eb6834;--yours:#2a78d6;--other:#b9bdc6;--free:#e9ebef;
     --ease-out:cubic-bezier(.23,1,.32,1);--ease-drawer:cubic-bezier(.32,.72,0,1)}
   @media (prefers-color-scheme:dark){:root{--bg:#111216;--card:#1a1c22;--ink:#eceef2;--mute:#9ba0ab;--line:#2b2e37;--accent:#7aa7ff;--on:#101217;
@@ -14,12 +14,16 @@
   *{box-sizing:border-box}
   [hidden]{display:none!important}
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:880px;margin:0 auto;padding:28px 16px 150px}
+  .wrap{max-width:880px;margin:0 auto;padding:28px 16px 170px}
   h1{margin:0;font-size:26px;letter-spacing:-.02em} h2{margin:0 0 2px;font-size:16px} p{margin:4px 0}
   .mute{color:var(--mute)}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:12px}
-  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
-  .tiles .card b{display:block;font-size:28px;line-height:1.2;letter-spacing:-.02em}
+  h1,h2{text-wrap:balance}
+  ::selection{background:var(--accent);color:var(--on)}
+  input{caret-color:var(--accent)}
+  *{scrollbar-width:thin;scrollbar-color:var(--other) transparent}
+  .headline{font-weight:700;font-size:34px;line-height:1.15;letter-spacing:-.03em;margin:0;font-variant-numeric:tabular-nums;text-wrap:balance}
+  .summary p{max-width:68ch}
   .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
   .stack{display:flex;gap:2px;height:22px;margin:12px 0;border-radius:6px;overflow:hidden}
   .stack i{min-width:3px}
@@ -31,10 +35,15 @@
   svg{display:block;width:100%;height:auto;overflow:visible} svg text{fill:var(--mute);font-size:11px}
   #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);padding:6px 10px;border-radius:8px;font-size:13px;max-width:280px;overflow-wrap:anywhere;z-index:5;opacity:0;transition:opacity 125ms var(--ease-out)}
   #tip.show{opacity:1}
-  .group{margin-top:28px;display:flex;justify-content:space-between;align-items:end;gap:12px}
-  .item{padding:12px 14px;margin-top:8px;transition:border-color 160ms ease}
-  .item.picked{border-color:var(--accent)}
-  .item.found{outline:2px solid var(--accent);outline-offset:2px}
+  #after{margin-top:28px}
+  .group{margin-top:32px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:end;gap:12px}
+  .list{padding:0;overflow:hidden}
+  .item{padding:12px 16px;transition:background-color 160ms ease}
+  .item+.item{border-top:1px solid var(--line)}
+  .item.picked{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+  .item.found{outline:2px solid var(--accent);outline-offset:-2px}
+  .item p{max-width:68ch}
+  .results h3{font-size:14px;margin:14px 0 2px} .results ul{margin:0;padding-left:18px} .results li{margin:2px 0}
   .row{display:flex;gap:10px;align-items:flex-start}
   input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
   .row>input{margin-top:4px}
@@ -51,12 +60,12 @@
   .msg{margin-top:6px;padding-left:10px;border-left:3px solid var(--line);white-space:pre-wrap}
   footer{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px;z-index:3}
   footer div{max-width:848px;margin:0 auto;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-  dialog{max-width:540px;width:calc(100% - 32px);border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:20px;overflow-wrap:anywhere;
+  dialog{max-width:540px;width:calc(100% - 32px);border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:20px;overflow-wrap:anywhere;max-height:min(80vh,640px);
     opacity:0;transform:scale(.96);transition:opacity 200ms var(--ease-out),transform 200ms var(--ease-out),overlay 200ms allow-discrete,display 200ms allow-discrete}
   dialog[open]{opacity:1;transform:scale(1)}
   @starting-style{dialog[open]{opacity:0;transform:scale(.96)}}
   dialog::backdrop{background:rgb(0 0 0/.4)}
-  dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:16px 0 0}
+  dialog menu{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;position:sticky;bottom:-20px;background:var(--card);padding:12px 0;margin:8px 0 -12px}
   #chat{position:fixed;top:0;right:0;bottom:var(--foot,64px);width:min(360px,100%);display:flex;flex-direction:column;background:var(--card);border-left:1px solid var(--line);z-index:2;
     transform:translateX(100%);visibility:hidden;transition:transform 250ms var(--ease-drawer),visibility 0s 250ms}
   body.chatting #chat{transform:none;visibility:visible;transition:transform 250ms var(--ease-drawer)}
@@ -87,6 +96,7 @@
   <section id="dash" aria-label="Dashboard"></section>
   <p class="mute" style="margin-top:24px">Nothing is ticked for you. Nothing is removed until you confirm.</p>
   <main id="lists"></main>
+  <section id="after" aria-label="History"></section>
 </div>
 <footer><div>
   <span class="grow" id="picked">Nothing selected</span>
@@ -170,12 +180,9 @@ const GROUPS = [
 const PARTS = [['safe', 'Safe'], ['careful', 'Careful'], ['yours', 'Yours'], ['other', 'System, apps and other'], ['free', 'Free']];
 const visible = () => state.items.filter((i) => i.bytes >= 1e6); // under 1 MB is noise
 
-function tile(label, value, note, color) {
-  return el('div', { className: 'card' }, el('span', { className: 'mute' }, ...(color ? [dot(color)] : []), label), el('b', { textContent: value }), el('span', { className: 'mute', textContent: note }));
-}
-
-function composition() {
+function summary() {
   const { breakdown: b, disk } = state;
+  const sum = (tier) => state.items.filter((i) => i.tier === tier).reduce((n, i) => n + i.bytes, 0);
   const bar = el('div', { className: 'stack' });
   const legend = el('div', { className: 'legend' });
   for (const [key, name] of PARTS) {
@@ -185,12 +192,17 @@ function composition() {
     if (b[key] > 0) bar.append(seg);
     legend.append(el('span', {}, dot(key), name + ' ', el('b', { textContent: gb(b[key]) })));
   }
-  return el('div', { className: 'card' }, el('h2', { textContent: 'What fills your disk' }), bar, legend, el('p', { className: 'mute', textContent: 'Approximate: some files share space.' }));
+  return el('div', { className: 'card summary' },
+    el('p', { className: 'headline', textContent: gb(disk.free) + ' free of ' + gb(disk.total) }),
+    el('p', { textContent: sum('safe') + sum('careful') < 1e6 ? 'There is little left to clear safely. The room is in the items only you can decide on.'
+      : 'You can clear up to ' + gb(sum('safe')) + ' safely, and up to ' + gb(sum('careful')) + ' more if you reinstall projects later.' }),
+    bar, legend, el('p', { className: 'mute', textContent: 'Approximate: some files share space.' }));
 }
 
 function biggest() {
-  const top = visible().slice(0, 8);
-  const max = top.length ? top[0].bytes : 1;
+  const top = visible().slice(0, 5);
+  if (!top.length) return '';
+  const max = top[0].bytes;
   const card = el('div', { className: 'card' }, el('h2', { textContent: 'Biggest items' }), el('p', { className: 'mute', textContent: 'Click a bar to jump to it.' }));
   for (const item of top) {
     const row = el('button', { className: 'barrow' }, el('span', { textContent: item.title }),
@@ -239,19 +251,13 @@ function trend() {
 
 function dashboard() {
   const { free, total } = state.disk;
-  const sum = (tier) => state.items.filter((i) => i.tier === tier).reduce((n, i) => n + i.bytes, 0);
-  $('disk').textContent = gb(free) + ' free of ' + gb(total) + (free / total < 0.1 ? '. Running low.' : '');
-  $('dash').replaceChildren(
-    el('div', { className: 'tiles' },
-      tile('Free now', gb(free), Math.round(100 * free / total) + '% of the disk'),
-      tile('Safe to remove', gb(sum('safe')), 'up to', 'safe'),
-      tile('Careful', gb(sum('careful')), 'up to, reinstall needed', 'careful'),
-      tile('Yours', gb(state.breakdown.yours), 'only you decide', 'yours')),
-    composition(), biggest(), trend());
+  $('disk').textContent = free / total < 0.1 ? 'Running low: less than 10% of the disk is free.' : 'Here is what is using your disk.';
+  $('dash').replaceChildren(summary(), biggest());
+  $('after').replaceChildren(trend());
 }
 
 function itemCard(item) {
-  const card = el('div', { className: 'card item' + (picked.has(item.id) ? ' picked' : ''), id: 'i' + item.id });
+  const card = el('div', { className: 'item' + (picked.has(item.id) ? ' picked' : ''), id: 'i' + item.id });
   const tick = el('input', { type: 'checkbox', checked: picked.has(item.id), disabled: !item.removable });
   tick.setAttribute('aria-label', 'Select ' + item.title);
   tick.onchange = () => { tick.checked ? picked.add(item.id) : picked.delete(item.id); card.classList.toggle('picked', tick.checked); footer(); };
@@ -302,8 +308,9 @@ function render() {
       all.onclick = () => { items.forEach((i) => picked.add(i.id)); render(); };
       head.append(all);
     }
-    lists.append(head, ...items.map(itemCard));
+    lists.append(head, el('div', { className: 'card list' }, ...items.map(itemCard)));
   }
+  if (!lists.children.length) lists.append(el('p', { className: 'card', textContent: 'Nothing here is worth cleaning right now.' }));
   if (state.hasReport) lists.append(el('p', {}, el('a', { href: '/report?t=' + token, target: '_blank', textContent: 'Open the last report' })));
   footer();
 }
@@ -318,7 +325,7 @@ function footer() {
 
 function dialog(title, lines, buttons) {
   const box = $('box');
-  box.replaceChildren(el('h2', { textContent: title }), ...lines.map((t) => el('p', { textContent: t })),
+  box.replaceChildren(el('h2', { textContent: title }), ...lines.map((t) => (typeof t === 'string' ? el('p', { textContent: t }) : t)),
     el('menu', {}, ...buttons.map(([label, action, cls]) => {
       const b = el('button', { textContent: label, className: cls || '' });
       b.onclick = () => { box.close(); action && action(); };
@@ -327,18 +334,48 @@ function dialog(title, lines, buttons) {
   box.showModal();
 }
 
+const OUTCOMES = [
+  [['would-remove', 'would-trash'], 'Would be removed'],
+  [['removed', 'partly-removed'], 'Removed'],
+  [['trashed'], 'Moved to the Trash'],
+  [['failed'], 'Could not remove'],
+  [['skipped'], 'Left alone'],
+];
+function results(list) {
+  const box = el('div', { className: 'results' });
+  for (const [statuses, name] of OUTCOMES) {
+    const group = list.filter((x) => statuses.includes(x.status));
+    if (!group.length) continue;
+    box.append(el('h3', { textContent: name + ' (' + group.length + ')' }),
+      el('ul', {}, ...group.map((x) => el('li', {}, x.title, el('span', { className: 'mute', textContent: x.note ? ': ' + x.note : '' })))));
+  }
+  return box;
+}
+
+function confirmClean() {
+  const items = state.items.filter((i) => picked.has(i.id));
+  const bytes = items.reduce((n, i) => n + i.bytes, 0);
+  dialog('Remove ' + items.length + ' item(s), up to ' + gb(bytes) + '?',
+    items.map((i) => el('p', {}, el('b', { textContent: i.title }), el('br'), el('span', { className: 'mute', textContent: i.where + '. ' + i.impact }))),
+    [['Cancel'], ['Yes, clean', () => run(false), 'main']]);
+}
+
 async function run(practice) {
   working = true; busy($('go'), true);
   $('picked').textContent = practice ? 'Checking…' : 'Cleaning…';
   try {
     const r = await api('/clean', { ids: [...picked], practice, confirm: !practice });
-    const lines = r.results.map((x) => x.title + (x.where ? ' (' + x.where + ')' : '') + ': ' + x.status.replace('-', ' ') + (x.note ? '. ' + x.note : ''));
-    if (!practice) {
-      lines.unshift('Free space went from ' + gb(r.freeBefore) + ' to ' + gb(r.freeAfter) + ' (measured).');
+    if (practice) {
+      const can = r.results.some((x) => x.status.startsWith('would'));
+      dialog('Practice: nothing was removed', [results(r.results)],
+        can ? [['Close'], ['Clean these for real', () => { $('practice').checked = false; footer(); confirmClean(); }, 'main']] : [['Close']]);
+    } else {
+      const gained = Math.max(0, r.freeAfter - r.freeBefore);
       picked.clear();
       state = await api('/state');
+      dialog(gained >= 1e6 ? 'Done: ' + gb(gained) + ' more free' : 'Finished',
+        ['Free space went from ' + gb(r.freeBefore) + ' to ' + gb(r.freeAfter) + ' (measured).', results(r.results)], [['Close']]);
     }
-    dialog(practice ? 'Practice: nothing was removed' : 'Finished', lines, [['Close']]);
   } catch (e) {
     dialog('Something went wrong', [e.message], [['Close']]);
   }
@@ -396,6 +433,7 @@ function showChat(shown) {
 const chatting = () => document.body.classList.contains('chatting');
 $('toggle').onclick = () => { showChat(!chatting()); if (chatting()) $('text').focus({ preventScroll: true }); };
 $('shut').onclick = () => { showChat(false); $('toggle').focus(); };
+$('chat').onkeydown = (e) => { if (e.key === 'Escape') $('shut').click(); };
 $('say').onsubmit = async (e) => {
   e.preventDefault();
   const message = $('text').value.trim();
@@ -405,12 +443,7 @@ showChat(innerWidth >= 1180);
 addEventListener('resize', () => showChat(chatting()));
 
 $('practice').onchange = footer;
-$('go').onclick = () => {
-  if ($('practice').checked) return run(true);
-  const items = state.items.filter((i) => picked.has(i.id));
-  dialog('Remove ' + items.length + ' item(s)?', items.map((i) => i.title + ' (' + i.where + '): ' + i.impact),
-    [['Cancel'], ['Yes, clean', () => run(false), 'main']]);
-};
+$('go').onclick = () => ($('practice').checked ? run(true) : confirmClean());
 $('rescan').onclick = async () => {
   busy($('rescan'), true); busy($('disk'), true);
   $('disk').textContent = 'Scanning, this can take a few minutes…';

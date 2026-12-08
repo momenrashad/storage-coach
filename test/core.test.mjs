@@ -181,3 +181,15 @@ test('if git cannot answer, project parts are not offered', () => {
     process.env.PATH = before;
   }
 });
+
+test('a permission failure is explained in plain words', () => {
+  const { h, put } = home();
+  put('.npm/_cacache/locked/a');
+  fs.chmodSync(path.join(h, '.npm/_cacache/locked'), 0o500);
+  const id = byTitle(scan({ home: h }), '.npm/_cacache').id;
+  const r = clean([id], { home: h, busy: idle }).results[0];
+  fs.chmodSync(path.join(h, '.npm/_cacache/locked'), 0o700);
+  assert.equal(r.status, 'failed');
+  assert.match(r.note, /refused permission/);
+  assert.doesNotMatch(r.note, /EACCES/);
+});
