@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Storage Coach</title>
+<style>
+  /* Series colours validated for colour-blind separation in both modes. */
+  :root{--bg:#f5f6f8;--card:#fff;--ink:#17181c;--mute:#5f636d;--line:#e4e6eb;--accent:#1f5fd6;--on:#fff;
+    --safe:#1baf7a;--careful:#eb6834;--yours:#2a78d6;--other:#b9bdc6;--free:#e9ebef;
+    --ease-out:cubic-bezier(.23,1,.32,1);--ease-drawer:cubic-bezier(.32,.72,0,1)}
+  @media (prefers-color-scheme:dark){:root{--bg:#111216;--card:#1a1c22;--ink:#eceef2;--mute:#9ba0ab;--line:#2b2e37;--accent:#7aa7ff;--on:#101217;
+    --safe:#199e70;--careful:#d95926;--yours:#3987e5;--other:#5a5f6b;--free:#2b2e37}}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:880px;margin:0 auto;padding:28px 16px 150px}
+  h1{margin:0;font-size:26px;letter-spacing:-.02em} h2{margin:0 0 2px;font-size:16px} p{margin:4px 0}
+  .mute{color:var(--mute)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:12px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+  .tiles .card b{display:block;font-size:28px;line-height:1.2;letter-spacing:-.02em}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+  .stack{display:flex;gap:2px;height:22px;margin:12px 0;border-radius:6px;overflow:hidden}
+  .stack i{min-width:3px}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 18px}
+  .barrow{display:grid;grid-template-columns:minmax(0,200px) 1fr 74px;gap:10px;align-items:center;width:100%;border:0;background:none;padding:5px 4px;text-align:left;border-radius:6px}
+  .barrow span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .barrow i{display:block;height:12px;border-radius:0 4px 4px 0;min-width:3px}
+  .barrow em,.size{font-style:normal;font-variant-numeric:tabular-nums;text-align:right;font-weight:600;white-space:nowrap}
+  svg{display:block;width:100%;height:auto;overflow:visible} svg text{fill:var(--mute);font-size:11px}
+  #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);padding:6px 10px;border-radius:8px;font-size:13px;max-width:280px;overflow-wrap:anywhere;z-index:5;opacity:0;transition:opacity 125ms var(--ease-out)}
+  #tip.show{opacity:1}
+  .group{margin-top:28px;display:flex;justify-content:space-between;align-items:end;gap:12px}
+  .item{padding:12px 14px;margin-top:8px;transition:border-color 160ms ease}
+  .item.picked{border-color:var(--accent)}
+  .item.found{outline:2px solid var(--accent);outline-offset:2px}
+  .row{display:flex;gap:10px;align-items:flex-start}
+  input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+  .row>input{margin-top:4px}
+  .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+  button{font:inherit;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:9px;padding:7px 14px;cursor:pointer;transition:transform 160ms var(--ease-out),background-color 160ms ease,opacity 160ms ease}
+  button:active:not(:disabled){transform:scale(.97)}
+  @media (hover:hover) and (pointer:fine){button:not(.main):not(:disabled):hover{background:var(--bg)}}
+  button.main{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+  button:disabled{opacity:.45;cursor:default}
+  button.link{border:0;background:none;color:var(--accent);padding:2px 0}
+  input[type=text]{flex:1;min-width:0;font:inherit;padding:8px 11px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .ask{display:flex;gap:6px;margin-top:8px}
+  .msg{margin-top:6px;padding-left:10px;border-left:3px solid var(--line);white-space:pre-wrap}
+  footer{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px;z-index:3}
+  footer div{max-width:848px;margin:0 auto;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  dialog{max-width:540px;width:calc(100% - 32px);border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:20px;overflow-wrap:anywhere;
+    opacity:0;transform:scale(.96);transition:opacity 200ms var(--ease-out),transform 200ms var(--ease-out),overlay 200ms allow-discrete,display 200ms allow-discrete}
+  dialog[open]{opacity:1;transform:scale(1)}
+  @starting-style{dialog[open]{opacity:0;transform:scale(.96)}}
+  dialog::backdrop{background:rgb(0 0 0/.4)}
+  dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:16px 0 0}
+  #chat{position:fixed;top:0;right:0;bottom:var(--foot,64px);width:min(360px,100%);display:flex;flex-direction:column;background:var(--card);border-left:1px solid var(--line);z-index:2;
+    transform:translateX(100%);visibility:hidden;transition:transform 250ms var(--ease-drawer),visibility 0s 250ms}
+  body.chatting #chat{transform:none;visibility:visible;transition:transform 250ms var(--ease-drawer)}
+  #chat header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+  #log{flex:1;overflow-y:auto;padding:12px 14px;overflow-wrap:anywhere}
+  .bubble{padding:8px 12px;border-radius:14px;margin-bottom:8px;max-width:90%;width:fit-content;background:var(--bg);white-space:pre-wrap;transform-origin:bottom left;transition:opacity 200ms var(--ease-out),transform 200ms var(--ease-out)}
+  .bubble.you{margin-left:auto;background:var(--accent);color:var(--on);transform-origin:bottom right}
+  @starting-style{.bubble{opacity:0;transform:scale(.96) translateY(6px)}}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 8px} .chips button{font-size:13px;padding:4px 10px;border-radius:99px}
+  #say{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
+  @media (min-width:1180px){.wrap,footer{transition:margin 250ms var(--ease-drawer)} body.chatting .wrap,body.chatting footer{margin-right:360px} #chat{bottom:0}}
+  @media (max-width:640px){.barrow{grid-template-columns:minmax(0,110px) 1fr 66px} footer div{gap:8px} footer .grow{flex-basis:100%}}
+  @media (prefers-reduced-motion:reduce){*{transition-property:opacity,visibility,background-color,border-color!important} button:active,dialog,.bubble{transform:none!important} #chat{transform:none;opacity:0} body.chatting #chat{opacity:1}}
+</style>
+<div class="wrap">
+  <h1>Storage Coach</h1>
+  <p id="disk" class="mute" role="status">Loading…</p>
+  <section id="dash" aria-label="Dashboard"></section>
+  <p class="mute" style="margin-top:24px">Nothing is ticked for you. Nothing is removed until you confirm.</p>
+  <main id="lists"></main>
+</div>
+<footer><div>
+  <span class="grow" id="picked">Nothing selected</span>
+  <label><input type="checkbox" id="practice" checked> Practice mode (removes nothing)</label>
+  <button id="toggle" aria-controls="chat">Chat</button>
+  <button id="rescan">Scan again</button>
+  <button class="main" id="go" disabled>Preview</button>
+</div></footer>
+<aside id="chat" aria-label="Chat with the assistant">
+  <header><b>Ask about your storage</b><button id="shut">Close</button></header>
+  <div id="log" aria-live="polite"></div>
+  <div class="chips" id="chips"></div>
+  <form id="say">
+    <input type="text" id="text" maxlength="2000" autocomplete="off" aria-label="Your message" placeholder="Type a question">
+    <button class="main">Send</button>
+  </form>
+</aside>
+<dialog id="box"></dialog>
+<div id="tip" aria-hidden="true"></div>
+<script>
+const token = new URLSearchParams(location.search).get('t');
+const $ = (id) => document.getElementById(id);
+const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+const picked = new Set(), open = new Set(), drafts = {};
+let state, working = false;
+
+// File names and chat text are untrusted: they are only ever set as text, never as HTML.
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+}
+function svg(tag, attrs = {}, ...kids) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...kids);
+  return node;
+}
+const dot = (name) => el('span', { className: 'dot', style: 'background:var(--' + name + ')' });
+async function api(path, body) {
+  const res = body
+    ? await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': token }, body: JSON.stringify(body) })
+    : await fetch(path + '?t=' + token);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+function tip(node, text) {
+  const show = (x, y) => {
+    const t = $('tip');
+    t.textContent = text;
+    t.classList.add('show');
+    t.style.left = Math.min(x + 12, innerWidth - t.offsetWidth - 8) + 'px';
+    t.style.top = Math.max(8, y - t.offsetHeight - 10) + 'px';
+  };
+  const hide = () => $('tip').classList.remove('show');
+  node.addEventListener('pointermove', (e) => show(e.clientX, e.clientY));
+  node.addEventListener('focus', () => { const r = node.getBoundingClientRect(); show(r.left, r.top); });
+  node.addEventListener('pointerleave', hide);
+  node.addEventListener('blur', hide);
+}
+
+const GROUPS = [
+  ['safe', 'Safe', 'Comes back by itself, or can be downloaded again.'],
+  ['careful', 'Careful', 'Nothing of yours is lost, but a project needs reinstalling.'],
+  ['yours', 'Yours', 'Shown so you know. This tool never removes it.'],
+];
+const PARTS = [['safe', 'Safe'], ['careful', 'Careful'], ['yours', 'Yours'], ['other', 'System, apps and other'], ['free', 'Free']];
+const visible = () => state.items.filter((i) => i.bytes >= 1e6); // under 1 MB is noise
+
+function tile(label, value, note, color) {
+  return el('div', { className: 'card' }, el('span', { className: 'mute' }, ...(color ? [dot(color)] : []), label), el('b', { textContent: value }), el('span', { className: 'mute', textContent: note }));
+}
+
+function composition() {
+  const { breakdown: b, disk } = state;
+  const bar = el('div', { className: 'stack' });
+  const legend = el('div', { className: 'legend' });
+  for (const [key, name] of PARTS) {
+    const share = Math.round(100 * b[key] / disk.total);
+    const seg = el('i', { style: 'flex:' + b[key] + ' 0 0;background:var(--' + key + ')' });
+    tip(seg, name + ': ' + gb(b[key]) + ' (' + share + '%)');
+    if (b[key] > 0) bar.append(seg);
+    legend.append(el('span', {}, dot(key), name + ' ', el('b', { textContent: gb(b[key]) })));
+  }
+  return el('div', { className: 'card' }, el('h2', { textContent: 'What fills your disk' }), bar, legend, el('p', { className: 'mute', textContent: 'Approximate: some files share space.' }));
+}
+
+function biggest() {
+  const top = visible().slice(0, 8);
+  const max = top.length ? top[0].bytes : 1;
+  const card = el('div', { className: 'card' }, el('h2', { textContent: 'Biggest items' }), el('p', { className: 'mute', textContent: 'Click a bar to jump to it.' }));
+  for (const item of top) {
+    const row = el('button', { className: 'barrow' }, el('span', { textContent: item.title }),
+      el('span', {}, el('i', { style: 'width:' + (100 * item.bytes / max) + '%;background:var(--' + item.tier + ')' })),
+      el('em', { textContent: gb(item.bytes) }));
+    row.setAttribute('aria-label', item.title + ', ' + gb(item.bytes) + ', ' + item.tier);
+    tip(row, item.where + ' · ' + item.tier + ' · ' + gb(item.bytes));
+    row.onclick = () => {
+      const target = $('i' + item.id);
+      target.scrollIntoView({ block: 'center' });
+      target.classList.add('found');
+      setTimeout(() => target.classList.remove('found'), 1600);
+    };
+    card.append(row);
+  }
+  return card;
+}
+
+function trend() {
+  const points = state.history;
+  const card = el('div', { className: 'card' }, el('h2', { textContent: 'Free space over time' }));
+  if (points.length < 2) {
+    card.append(el('p', { className: 'mute', textContent: 'The line appears after the next scan. Each scan adds one point.' }));
+    return card;
+  }
+  // Drawn at about its real width, so labels stay readable on a phone.
+  const W = Math.max(280, Math.min(800, innerWidth - 66)), H = 150, L = 56, B = 20;
+  const max = Math.max(...points.map((p) => p.free)) * 1.15;
+  const x = (i) => L + i * (W - L - 8) / (points.length - 1);
+  const y = (v) => (H - B) * (1 - v / max) + 4;
+  const chart = svg('svg', { viewBox: '0 0 ' + W + ' ' + (H + 4), role: 'img', 'aria-label': 'Free space from ' + gb(points[0].free) + ' to ' + gb(points[points.length - 1].free) });
+  for (const v of [0, max / 2, max])
+    chart.append(svg('line', { x1: L, x2: W - 8, y1: y(v), y2: y(v), stroke: 'var(--line)' }), svg('text', { x: 0, y: y(v) + 4 }, gb(v)));
+  chart.append(svg('polyline', { points: points.map((p, i) => x(i) + ',' + y(p.free)).join(' '), fill: 'none', stroke: 'var(--yours)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  const when = (p) => new Date(p.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  points.forEach((p, i) => {
+    chart.append(svg('circle', { cx: x(i), cy: y(p.free), r: 4, fill: 'var(--yours)', stroke: 'var(--card)', 'stroke-width': 2 }));
+    const hit = svg('circle', { cx: x(i), cy: y(p.free), r: 12, fill: 'transparent', tabindex: 0 });
+    tip(hit, when(p) + ': ' + gb(p.free) + ' free');
+    chart.append(hit);
+  });
+  chart.append(svg('text', { x: L, y: H + 2 }, when(points[0])), svg('text', { x: W - 8, y: H + 2, 'text-anchor': 'end' }, when(points[points.length - 1])));
+  card.append(chart);
+  return card;
+}
+
+function dashboard() {
+  const { free, total } = state.disk;
+  const sum = (tier) => state.items.filter((i) => i.tier === tier).reduce((n, i) => n + i.bytes, 0);
+  $('disk').textContent = gb(free) + ' free of ' + gb(total) + (free / total < 0.1 ? '. Running low.' : '');
+  $('dash').replaceChildren(
+    el('div', { className: 'tiles' },
+      tile('Free now', gb(free), Math.round(100 * free / total) + '% of the disk'),
+      tile('Safe to remove', gb(sum('safe')), 'up to', 'safe'),
+      tile('Careful', gb(sum('careful')), 'up to, reinstall needed', 'careful'),
+      tile('Yours', gb(state.breakdown.yours), 'only you decide', 'yours')),
+    composition(), biggest(), trend());
+}
+
+function itemCard(item) {
+  const card = el('div', { className: 'card item' + (picked.has(item.id) ? ' picked' : ''), id: 'i' + item.id });
+  const tick = el('input', { type: 'checkbox', checked: picked.has(item.id), disabled: !item.removable });
+  tick.setAttribute('aria-label', 'Select ' + item.title);
+  tick.onchange = () => { tick.checked ? picked.add(item.id) : picked.delete(item.id); card.classList.toggle('picked', tick.checked); footer(); };
+  const more = el('button', { className: 'link', textContent: open.has(item.id) ? 'Hide details' : 'What is this?' });
+  more.setAttribute('aria-expanded', open.has(item.id));
+  more.onclick = () => { open.has(item.id) ? open.delete(item.id) : open.add(item.id); render(); $('i' + item.id).querySelector('button.link').focus(); };
+  const info = el('div', { className: 'grow' }, el('div', {}, el('b', { textContent: item.title })), el('div', { className: 'mute', textContent: item.where }), more);
+  if (open.has(item.id)) {
+    info.append(el('p', { textContent: item.explain }), el('p', { className: 'mute', textContent: item.impact }));
+    for (const m of state.threads[item.id] || [])
+      info.append(el('div', { className: 'msg', textContent: (m.who === 'you' ? 'You: ' : 'Assistant: ') + m.text }));
+    const input = el('input', { type: 'text', value: drafts[item.id] || '', placeholder: 'Ask about this item' });
+    input.setAttribute('aria-label', 'Ask about ' + item.title);
+    input.oninput = () => (drafts[item.id] = input.value);
+    const form = el('form', { className: 'ask' }, input, el('button', { textContent: 'Send' }));
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      state = await api('/ask', { id: item.id, question: input.value });
+      delete drafts[item.id];
+      render();
+    };
+    info.append(form);
+  }
+  card.append(el('div', { className: 'row' }, tick, info, el('span', { className: 'size', textContent: gb(item.bytes) })));
+  return card;
+}
+
+function render() {
+  dashboard();
+  const lists = $('lists');
+  lists.replaceChildren();
+  for (const [tier, name, what] of GROUPS) {
+    const items = visible().filter((i) => i.tier === tier);
+    if (!items.length) continue;
+    const head = el('div', { className: 'group' }, el('div', {}, el('h2', {}, dot(tier), name), el('p', { className: 'mute', textContent: what })));
+    if (tier === 'safe') {
+      const all = el('button', { textContent: 'Select all safe' });
+      all.onclick = () => { items.forEach((i) => picked.add(i.id)); render(); };
+      head.append(all);
+    }
+    lists.append(head, ...items.map(itemCard));
+  }
+  if (state.hasReport) lists.append(el('p', {}, el('a', { href: '/report?t=' + token, target: '_blank', textContent: 'Open the last report' })));
+  footer();
+}
+
+function footer() {
+  for (const id of picked) if (!state.items.some((i) => i.id === id)) picked.delete(id);
+  const bytes = state.items.filter((i) => picked.has(i.id)).reduce((sum, i) => sum + i.bytes, 0);
+  $('picked').textContent = picked.size ? picked.size + ' selected, up to ' + gb(bytes) : 'Nothing selected';
+  $('go').textContent = $('practice').checked ? 'Preview' : 'Clean';
+  $('go').disabled = working || !picked.size;
+}
+
+function dialog(title, lines, buttons) {
+  const box = $('box');
+  box.replaceChildren(el('h2', { textContent: title }), ...lines.map((t) => el('p', { textContent: t })),
+    el('menu', {}, ...buttons.map(([label, action, cls]) => {
+      const b = el('button', { textContent: label, className: cls || '' });
+      b.onclick = () => { box.close(); action && action(); };
+      return b;
+    })));
+  box.showModal();
+}
+
+async function run(practice) {
+  working = true; footer();
+  $('picked').textContent = practice ? 'Checking…' : 'Cleaning…';
+  try {
+    const r = await api('/clean', { ids: [...picked], practice, confirm: !practice });
+    const lines = r.results.map((x) => x.title + (x.where ? ' (' + x.where + ')' : '') + ': ' + x.status.replace('-', ' ') + (x.note ? '. ' + x.note : ''));
+    if (!practice) {
+      lines.unshift('Free space went from ' + gb(r.freeBefore) + ' to ' + gb(r.freeAfter) + ' (measured).');
+      picked.clear();
+      state = await api('/state');
+    }
+    dialog(practice ? 'Practice: nothing was removed' : 'Finished', lines, [['Close']]);
+  } catch (e) {
+    dialog('Something went wrong', [e.message], [['Close']]);
+  }
+  working = false; render();
+}
+
+// Minimal formatting: **bold** and "- " bullets, built as text nodes.
+function rich(text) {
+  const nodes = [];
+  text.replace(/^[-*] /gm, '• ').split('**').forEach((part, i) => nodes.push(i % 2 ? el('b', { textContent: part }) : part));
+  return nodes;
+}
+let drawn = 0;
+// Only new messages are added, so older ones do not re-animate and typing is never interrupted.
+function renderChat() {
+  const messages = state.threads.chat || [];
+  const log = $('log');
+  log.querySelectorAll('.note').forEach((n) => n.remove());
+  for (const m of messages.slice(drawn))
+    log.append(el('div', { className: 'bubble' + (m.who === 'you' ? ' you' : '') }, ...(m.who === 'you' ? [m.text] : rich(m.text))));
+  drawn = messages.length;
+  if (!messages.length)
+    log.append(el('p', { className: 'mute note', textContent: 'Ask anything. The assistant explains; only your ticks and confirmation remove things.' }));
+  else if (messages[messages.length - 1].who === 'you')
+    log.append(el('p', { className: 'mute note', textContent: 'Waiting for the assistant… If you started this page from Terminal, no assistant is connected.' }));
+  log.scrollTop = log.scrollHeight;
+}
+async function send(message) {
+  try {
+    state = await api('/chat', { message });
+    renderChat();
+    return true;
+  } catch (err) {
+    dialog('Message not sent', [err.message], [['Close']]);
+  }
+}
+for (const question of ['Why is my Mac full?', 'What should I remove first?', 'What grew recently?']) {
+  const chip = el('button', { type: 'button', textContent: question });
+  chip.onclick = () => send(question);
+  $('chips').append(chip);
+}
+function showChat(shown) {
+  document.body.classList.toggle('chatting', shown);
+  $('toggle').setAttribute('aria-expanded', shown);
+  document.documentElement.style.setProperty('--foot', document.querySelector('footer').offsetHeight + 'px');
+}
+const chatting = () => document.body.classList.contains('chatting');
+$('toggle').onclick = () => { showChat(!chatting()); if (chatting()) $('text').focus({ preventScroll: true }); };
+$('shut').onclick = () => { showChat(false); $('toggle').focus(); };
+$('say').onsubmit = async (e) => {
+  e.preventDefault();
+  const message = $('text').value.trim();
+  if (message && await send(message)) $('text').value = '';
+};
+showChat(innerWidth >= 1180);
+addEventListener('resize', () => showChat(chatting()));
+
+$('practice').onchange = footer;
+$('go').onclick = () => {
+  if ($('practice').checked) return run(true);
+  const items = state.items.filter((i) => picked.has(i.id));
+  dialog('Remove ' + items.length + ' item(s)?', items.map((i) => i.title + ' (' + i.where + '): ' + i.impact),
+    [['Cancel'], ['Yes, clean', () => run(false), 'main']]);
+};
+$('rescan').onclick = async () => {
+  $('rescan').disabled = true;
+  $('disk').textContent = 'Scanning, this can take a few minutes…';
+  try { state = await api('/rescan', {}); render(); }
+  catch (e) { dialog('Scan failed', [e.message], [['Close']]); }
+  $('rescan').disabled = false;
+};
+
+(async () => {
+  try {
+    state = await api('/state');
+    render();
+    renderChat();
+    let seen = JSON.stringify(state.threads);
+    setInterval(async () => {
+      const next = await api('/state').catch(() => null);
+      if (!next) return ($('disk').textContent = 'The assistant stopped the page. Ask it to open Storage Coach again.');
+      if (working || JSON.stringify(next.threads) === seen) return;
+      state.threads = next.threads;
+      renderChat();
+      const typing = document.activeElement && document.activeElement.closest('.ask');
+      if (!typing) { seen = JSON.stringify(next.threads); render(); }
+    }, 3000);
+  } catch (e) {
+    $('disk').textContent = 'Could not load: ' + e.message;
+  }
+})();
+</script>
+</html>

@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// Local page server. Bound to this computer only; every request needs the secret token.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { scan, clean, busyNow } from './core.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const threadsFile = (session) => path.join(session, 'threads.json');
+const readThreads = (session) => { try { return JSON.parse(fs.readFileSync(threadsFile(session), 'utf8')); } catch { return {}; } };
+
+function say(session, id, who, text) {
+  const threads = readThreads(session);
+  (threads[id] ||= []).push({ who, text });
+  fs.writeFileSync(threadsFile(session), JSON.stringify(threads));
+}
+
+export function answer({ session, id, text }) {
+  if (!/^[0-9a-f]{12}$/.test(id)) throw new Error('bad item id');
+  say(session, id, 'assistant', text);
+}
+
+export function reply({ session, text }) {
+  if (!text) throw new Error('empty reply');
+  say(session, 'chat', 'assistant', text);
+}
+
+const esc =(s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const gb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 1e6))} MB`);
+
+function reportHtml(r) {
+  const rows = r.results
+    .map((x) => `<tr><td>${esc(x.title)}<br><small>${esc(x.where || '')}</small></td><td>${esc(x.status)}</td><td>${esc(x.note)}</td></tr>`)
+    .join('');
+  return `<!doctype html><meta charset="utf-8"><title>Storage report</title>
+<style>body{font:16px/1.5 system-ui;max-width:720px;margin:40px auto;padding:0 16px}table{width:100%;border-collapse:collapse}td{border-top:1px solid #ddd;padding:8px;vertical-align:top;overflow-wrap:anywhere}</style>
+<h1>Storage report</h1><p>${esc(new Date(r.at).toLocaleString())}</p>
+<p><b>Free before:</b> ${gb(r.freeBefore)}<br><b>Free after:</b> ${gb(r.freeAfter)}<br><b>Measured gain:</b> ${gb(r.freeAfter - r.freeBefore)}</p>
+<p><small>Measured on the whole disk, so other activity can move it. Items in the Trash free space only after you empty it.</small></p>
+<table>${rows}</table>`;
+}
+
+export async function start({ home = os.homedir(), session, port = 0, busy = busyNow, emit }) {
+  fs.mkdirSync(session, { recursive: true, mode: 0o700 });
+  // The file lets the assistant stop and restart its watch without stopping the page.
+  emit ||= (e) => {
+    fs.appendFileSync(path.join(session, 'events.jsonl'), JSON.stringify(e) + '\n', { mode: 0o600 });
+    console.log(JSON.stringify(e));
+  };
+  const token = crypto.randomBytes(16).toString('hex');
+  let latest;
+  let report = null;
+  const historyFile = path.join(home, '.storage-coach', 'history.json');
+  let history = [];
+  try { history = JSON.parse(fs.readFileSync(historyFile, 'utf8')).filter((p) => p.at && p.free > 0); } catch { /* first run */ }
+  // Saved so the assistant can answer chat questions from the same numbers the page shows.
+  const rescan = () => {
+    latest = scan({ home });
+    fs.writeFileSync(path.join(session, 'scan.json'), JSON.stringify(latest), { mode: 0o600 });
+    history = [...history, { at: latest.scannedAt, free: latest.disk.free }].slice(-100);
+    fs.mkdirSync(path.dirname(historyFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(historyFile, JSON.stringify(history));
+  };
+  rescan();
+
+  const server = http.createServer(async (req, res) => {
+    const send = (code, body, type = 'application/json') => {
+      res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+      res.end(type === 'application/json' ? JSON.stringify(body) : body);
+    };
+    try {
+      const url = new URL(req.url, 'http://x');
+      const own = `127.0.0.1:${server.address().port}`;
+      const given = req.method === 'GET' ? url.searchParams.get('t') : req.headers['x-token'];
+      if (req.headers.host !== own || given !== token) return send(403, { error: 'not allowed' });
+      if (req.headers.origin && req.headers.origin !== `http://${own}`) return send(403, { error: 'not allowed' });
+      const state = () => ({ ...latest, threads: readThreads(session), hasReport: !!report, history });
+
+      if (req.method === 'GET') {
+        if (url.pathname === '/') return send(200, fs.readFileSync(path.join(here, 'page.html'), 'utf8'), 'text/html');
+        if (url.pathname === '/state') return send(200, state());
+        if (url.pathname === '/report' && report) return send(200, report, 'text/html');
+        return send(404, { error: 'not found' });
+      }
+
+      let raw = '';
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 64_000) return send(413, { error: 'too large' });
+      }
+      const body = JSON.parse(raw || '{}');
+
+      if (url.pathname === '/rescan') {
+        rescan();
+        return send(200, state());
+      }
+      if (url.pathname === '/chat') {
+        const message = String(body.message || '').trim().slice(0, 2000);
+        if (!message) return send(400, { error: 'empty message' });
+        say(session, 'chat', 'you', message);
+        emit({ type: 'chat', message, session });
+        return send(200, state());
+      }
+      if (url.pathname === '/ask') {
+        const item = latest.items.find((i) => i.id === body.id);
+        const question = String(body.question || '').trim().slice(0, 500);
+        if (!item || !question) return send(400, { error: 'item and question needed' });
+        say(session, item.id, 'you', question);
+        emit({ type: 'question', id: item.id, where: item.where, tier: item.tier, bytes: item.bytes, question, session });
+        return send(200, state());
+      }
+      if (url.pathname === '/clean') {
+        const practice = body.practice === true;
+        if (!Array.isArray(body.ids) || !body.ids.length) return send(400, { error: 'pick at least one item' });
+        if (!practice && body.confirm !== true) return send(400, { error: 'confirmation needed' });
+        const result = clean(body.ids.map(String), { home, busy, practice });
+        if (!practice) {
+          report = reportHtml(result);
+          fs.writeFileSync(path.join(session, 'report.html'), report);
+          rescan();
+          emit({ type: 'cleaned', freeBefore: result.freeBefore, freeAfter: result.freeAfter, session });
+        }
+        return send(200, result);
+      }
+      return send(404, { error: 'not found' });
+    } catch (e) {
+      return send(500, { error: e.message });
+    }
+  });
+
+  await new Promise((done, fail) => server.once('error', fail).listen(port, '127.0.0.1', done));
+  const actual = server.address().port;
+  return {
+    port: actual,
+    token,
+    url: `http://127.0.0.1:${actual}/?t=${token}`,
+    close: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }),
+  };
+}
+
+async function main([command, ...args]) {
+  const flag = (name) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1]; };
+  if (command === 'serve') {
+    if (process.platform !== 'darwin') throw new Error('Storage Coach supports macOS only for now.');
+    const session = flag('session') || fs.mkdtempSync(path.join(os.tmpdir(), 'storage-coach-'));
+    console.error('Scanning, this can take a few minutes...');
+    const app = await start({ session });
+    console.log(JSON.stringify({ type: 'ready', url: app.url, session }));
+    if (args.includes('--open')) spawn('open', [app.url], { stdio: 'ignore' });
+  } else if (command === 'answer') {
+    answer({ session: flag('session'), id: flag('id'), text: flag('text') });
+    console.log('ok');
+  } else if (command === 'reply') {
+    reply({ session: flag('session'), text: flag('text') });
+    console.log('ok');
+  } else {
+    console.log('usage: server.mjs serve [--open] | answer --session <dir> --id <id> --text <answer> | reply --session <dir> --text <answer>');
+  }
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1); });
+}

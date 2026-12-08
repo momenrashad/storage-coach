@@ -1,0 +1,22 @@
+# Storage Coach: design
+
+**Why:** people should understand and clean their own computer without buying a cleaner app.
+**What:** an assistant skill that opens a local page: see, learn, choose, clean, report.
+
+## Approaches
+- A. Own page in the grill-with-ui style (chosen): fits sizes, ticks, reports.
+- B. Reuse grill-with-ui's page: question-and-answer shape does not fit.
+- C. Standalone app: far more work, not the experience asked for.
+
+## Version 1 (Mac only)
+- Fixed rules decide what can be removed; the assistant only explains.
+- Nothing ticked in advance. Real cleaning needs a confirmation. Practice mode changes nothing.
+- Sizes say "up to"; the result is measured free space before and after.
+- Anything in use is skipped. If use cannot be checked, nothing is removed.
+- Installers go to the Trash. Caches and rebuildable project parts are deleted (no undo, said on screen).
+- Personal folders are shown, never removed.
+- Report page after each clean.
+- Dashboard with disk split, biggest items and free space over time. Chat window answered by the assistant.
+- One-command install, started with /storage-coach.
+
+**Not in v1:** Windows, per-folder growth history, Arabic.

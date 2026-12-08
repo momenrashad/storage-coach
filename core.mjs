@@ -1,0 +1,223 @@
+// Scan and clean rules. Everything that can be removed is decided here, never by the browser or the assistant.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+const CACHES = [
+  ['.npm/_cacache', 'npm downloads'],
+  ['.npm-cache/_cacache', 'npm downloads (second copy)'],
+  ['.cache/uv', 'Python (uv) downloads'],
+  ['Library/Caches/Homebrew', 'Homebrew downloads'],
+  ['Library/Caches/go-build', 'Go build cache'],
+  ['Library/Caches/pip', 'Python (pip) downloads'],
+  ['Library/Caches/deno', 'Deno downloads'],
+  ['Library/Caches/Yarn', 'Yarn downloads'],
+  ['Library/Caches/pnpm', 'pnpm downloads'],
+  ['Library/Caches/node-gyp', 'Node build downloads'],
+];
+const PERSONAL = ['Pictures', 'Movies', 'Music', 'Documents', 'Downloads', '.colima', 'Library/Application Support/Claude/vm_bundles'];
+const NAMES = { '.colima': 'Docker virtual computer (Colima)', 'Library/Application Support/Claude/vm_bundles': 'Claude app virtual computer' };
+const PROJECT_ROOTS = ['Desktop', 'Projects', 'Documents'];
+
+const TEXT = {
+  safe: {
+    explain: 'A cache is like a pantry: copies kept so tools start faster. You can restock it.',
+    impact: 'Downloads again when needed. No undo.',
+  },
+  installer: {
+    explain: 'A setup file. Like the box an appliance came in.',
+    impact: 'Moves to the Trash. Space returns only after you empty the Trash.',
+  },
+  careful: {
+    explain: 'Parts a project downloaded or built. Your own code is not touched.',
+    impact: 'Reinstall or rebuild before running the project. No undo.',
+  },
+  yours: {
+    explain: 'Your own files. Only you know what matters here.',
+    impact: 'Never removed by this tool. Review it yourself or move it to another drive.',
+  },
+};
+
+const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
+const list = (p) => { try { return fs.readdirSync(p); } catch { return []; } };
+const within = (child, parent) => child === parent || child.startsWith(parent + path.sep);
+
+// A real file or folder that is physically inside home: not a symlink, and no symlinked parent leads away.
+function safePath(home, p) {
+  const st = lstat(p);
+  if (!st || st.isSymbolicLink()) return false;
+  const real = fs.realpathSync(p);
+  const root = fs.realpathSync(home);
+  return real !== root && real === path.join(root, path.relative(home, p));
+}
+
+function size(p, seen = new Set()) {
+  const st = lstat(p);
+  if (!st) return 0;
+  const key = `${st.dev}:${st.ino}`;
+  if (seen.has(key)) return 0;
+  seen.add(key);
+  let total = st.blocks ? st.blocks * 512 : st.size;
+  if (st.isDirectory()) for (const name of list(p)) total += size(path.join(p, name), seen);
+  return total;
+}
+
+function disk(home) {
+  const s = fs.statfsSync(home);
+  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+}
+
+// What running programs are holding. null means "could not check", and cleaning then refuses.
+export function busyNow() {
+  if (process.platform !== 'darwin') return null;
+  const run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const files = run('lsof', ['-w', '-F', 'fn', '-u', String(process.getuid())]);
+  const ps = run('ps', ['-axo', 'command=']);
+  if (!files.stdout || ps.status !== 0) return null;
+  const paths = [];
+  const cwds = [];
+  let fd = '';
+  for (const line of files.stdout.split('\n')) {
+    if (line[0] === 'f') fd = line.slice(1);
+    else if (line[0] === 'n' && line[1] === '/') (fd === 'cwd' ? cwds : paths).push(line.slice(1));
+  }
+  return { paths: paths.concat(cwds), cwds, commands: ps.stdout.split('\n') };
+}
+
+const isBusy = (busy, p) =>
+  busy.paths.some((x) => within(x, p)) || (busy.commands || []).some((c) => c.includes(p + path.sep) || c.endsWith(p));
+
+function gitTracked(dir) {
+  // A downloaded repo's own settings can name programs for git to run. Switch those off.
+  const off = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
+  const r = spawnSync('git', [...off, '-C', path.dirname(dir), 'ls-files', '--', path.basename(dir)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+  if (r.status === 0) return r.stdout.trim() !== '';
+  // Only "this is not a git project" proves nothing is tracked. Any other failure: stay on the safe side.
+  return !/not a git repository/i.test(r.stderr || '');
+}
+
+function rebuildable(dir) {
+  const parent = path.dirname(dir);
+  const name = path.basename(dir);
+  // A .venv is only rebuildable if the project lists what went into it.
+  if (name === '.venv')
+    return fs.existsSync(path.join(dir, 'pyvenv.cfg')) && ['pyproject.toml', 'requirements.txt', 'Pipfile'].some((f) => fs.existsSync(path.join(parent, f)));
+  return fs.existsSync(path.join(parent, 'package.json'));
+}
+
+function findParts(dir, depth, out) {
+  if (depth > 4) return;
+  for (const name of list(dir)) {
+    const p = path.join(dir, name);
+    const st = lstat(p);
+    if (!st || !st.isDirectory()) continue;
+    if (['node_modules', '.venv', '.next'].includes(name)) out.push(p);
+    else if (!name.startsWith('.')) findParts(p, depth + 1, out);
+  }
+}
+
+function candidates(home) {
+  const found = [];
+  const add = (kind, rel, title) => {
+    const p = path.join(home, rel);
+    if (safePath(home, p)) found.push({ kind, path: p, title, where: rel });
+  };
+  for (const [rel, title] of CACHES) add('safe', rel, title);
+  for (const folder of ['Downloads', 'Desktop'])
+    for (const name of list(path.join(home, folder)))
+      if (/\.(dmg|pkg|iso)$/i.test(name)) add('installer', path.join(folder, name), name);
+  const parts = [];
+  for (const root of PROJECT_ROOTS) findParts(path.join(home, root), 1, parts);
+  for (const p of parts) {
+    const rel = path.relative(home, p);
+    if (rebuildable(p) && !gitTracked(p)) add('careful', rel, `${path.basename(p)} in ${path.basename(path.dirname(p))}`);
+  }
+  for (const rel of PERSONAL) add('yours', rel, NAMES[rel] || rel);
+  return found;
+}
+
+const idOf = (p) => crypto.createHash('sha256').update(p).digest('hex').slice(0, 12);
+
+export function scan({ home = os.homedir() } = {}) {
+  const items = candidates(home)
+    .map((c) => ({
+      id: idOf(c.path),
+      title: c.title,
+      where: c.where,
+      tier: c.kind === 'installer' ? 'safe' : c.kind,
+      removable: c.kind !== 'yours',
+      bytes: size(c.path),
+      ...TEXT[c.kind],
+    }))
+    .filter((i) => i.bytes > 0)
+    .sort((a, b) => b.bytes - a.bytes);
+  const space = disk(home);
+  return { disk: space, items, breakdown: breakdown(items, space), scannedAt: new Date().toISOString() };
+}
+
+// Whole-disk split for the dashboard. A folder of yours loses whatever is listed separately inside it.
+function breakdown(items, { total, free }) {
+  const sum = { safe: 0, careful: 0, yours: 0 };
+  for (const item of items) {
+    const inside = item.removable ? 0 : items.filter((i) => i.removable && i.where.startsWith(item.where + path.sep)).reduce((n, i) => n + i.bytes, 0);
+    sum[item.tier] += Math.max(0, item.bytes - inside);
+  }
+  return { ...sum, other: Math.max(0, total - free - sum.safe - sum.careful - sum.yours), free };
+}
+
+function toTrash(home, p) {
+  const trash = path.join(home, '.Trash');
+  fs.mkdirSync(trash, { recursive: true });
+  const { name, ext } = path.parse(p);
+  let dest = path.join(trash, name + ext);
+  for (let n = 2; lstat(dest); n++) dest = path.join(trash, `${name} ${n}${ext}`);
+  fs.renameSync(p, dest);
+}
+
+const rm = (p) => fs.rmSync(p, { recursive: true, force: true });
+
+function cleanOne(home, item, busy, practice) {
+  if (item.kind === 'yours') return { status: 'skipped', note: 'Your own files are never removed.' };
+  if (!busy) return { status: 'skipped', note: 'Could not check what is in use, so nothing was removed.' };
+  const p = item.path;
+
+  if (item.kind === 'safe') {
+    // Entry by entry, so one running tool only protects its own part.
+    const entries = list(p).map((n) => path.join(p, n));
+    const kept = entries.filter((e) => isBusy(busy, e));
+    if (kept.length === entries.length) return { status: 'skipped', note: entries.length ? 'In use right now.' : 'Already empty.' };
+    if (!practice) entries.filter((e) => !kept.includes(e)).forEach(rm);
+    const note = kept.length ? `Kept ${kept.length} part(s) that are in use.` : '';
+    return { status: practice ? 'would-remove' : kept.length ? 'partly-removed' : 'removed', note };
+  }
+
+  const project = path.dirname(p);
+  const open = item.kind === 'careful' && busy.cwds.some((c) => within(c, project));
+  if (open || isBusy(busy, p)) return { status: 'skipped', note: 'In use right now. Close it and try again.' };
+  if (item.kind === 'installer') {
+    if (!practice) toTrash(home, p);
+    return { status: practice ? 'would-trash' : 'trashed', note: '' };
+  }
+  if (!practice) rm(p);
+  return { status: practice ? 'would-remove' : 'removed', note: '' };
+}
+
+export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false } = {}) {
+  // Re-derive the list now: an id from an old page can only match something that still qualifies.
+  const known = new Map(candidates(home).map((c) => [idOf(c.path), c]));
+  const freeBefore = disk(home).free;
+  const held = busy();
+  const results = ids.map((id) => {
+    const item = known.get(id);
+    if (!item) return { id, title: 'Unknown item', status: 'skipped', note: 'No longer there. Scan again.', bytes: 0 };
+    const bytes = size(item.path);
+    try {
+      return { id, title: item.title, where: item.where, bytes, ...cleanOne(home, item, held, practice) };
+    } catch (e) {
+      return { id, title: item.title, where: item.where, bytes, status: 'failed', note: e.code || e.message };
+    }
+  });
+  return { practice, freeBefore, freeAfter: disk(home).free, results, at: new Date().toISOString() };
+}

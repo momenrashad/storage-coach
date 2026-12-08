@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { scan, clean } from '../core.mjs';
+
+const idle = () => ({ paths: [], cwds: [] });
+function home() {
+  const h = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coach-')));
+  const put = (rel, text = 'x'.repeat(5000)) => {
+    fs.mkdirSync(path.dirname(path.join(h, rel)), { recursive: true });
+    fs.writeFileSync(path.join(h, rel), text);
+  };
+  const has = (rel) => fs.existsSync(path.join(h, rel));
+  return { h, put, has };
+}
+const byTitle = (s, part) => s.items.find((i) => i.title.includes(part) || (i.where || '').includes(part));
+
+test('scan lists items with sizes and changes nothing', () => {
+  const { h, put, has } = home();
+  put('.npm/_cacache/a');
+  const s = scan({ home: h, busy: idle });
+  const npm = byTitle(s, '.npm/_cacache');
+  assert.equal(npm.tier, 'safe');
+  assert.ok(npm.bytes >= 5000);
+  assert.ok(s.disk.free > 0);
+  assert.ok(has('.npm/_cacache/a'));
+});
+
+test('practice mode removes nothing', () => {
+  const { h, put, has } = home();
+  put('.npm/_cacache/a');
+  const id = byTitle(scan({ home: h, busy: idle }), '.npm/_cacache').id;
+  const r = clean([id], { home: h, busy: idle, practice: true });
+  assert.equal(r.results[0].status, 'would-remove');
+  assert.ok(has('.npm/_cacache/a'));
+});
+
+test('real clean empties a cache but keeps the folder', () => {
+  const { h, put, has } = home();
+  put('.npm/_cacache/a');
+  const id = byTitle(scan({ home: h, busy: idle }), '.npm/_cacache').id;
+  const r = clean([id], { home: h, busy: idle });
+  assert.equal(r.results[0].status, 'removed');
+  assert.ok(!has('.npm/_cacache/a'));
+  assert.ok(has('.npm/_cacache'));
+});
+
+test('a cache that is a symlink is never followed', () => {
+  const { h, put, has } = home();
+  put('Pictures/photo.jpg');
+  fs.mkdirSync(path.join(h, '.npm'));
+  fs.symlinkSync(path.join(h, 'Pictures'), path.join(h, '.npm/_cacache'));
+  const s = scan({ home: h, busy: idle });
+  assert.equal(byTitle(s, '.npm/_cacache'), undefined);
+  assert.ok(has('Pictures/photo.jpg'));
+});
+
+test('a symlinked parent that leaves home is refused', () => {
+  const { h } = home();
+  const outside = home();
+  outside.put('_cacache/a');
+  fs.symlinkSync(outside.h, path.join(h, '.npm'));
+  assert.equal(byTitle(scan({ home: h, busy: idle }), '.npm/_cacache'), undefined);
+});
+
+test('the part of a cache that is in use is kept', () => {
+  const { h, put, has } = home();
+  put('.cache/uv/live/bin');
+  put('.cache/uv/old/bin');
+  const busy = () => ({ paths: [path.join(h, '.cache/uv/live/bin')], cwds: [] });
+  const id = byTitle(scan({ home: h, busy }), '.cache/uv').id;
+  const r = clean([id], { home: h, busy });
+  assert.equal(r.results[0].status, 'partly-removed');
+  assert.ok(has('.cache/uv/live/bin'));
+  assert.ok(!has('.cache/uv/old/bin'));
+});
+
+test('if use cannot be checked, nothing is removed', () => {
+  const { h, put, has } = home();
+  put('.npm/_cacache/a');
+  const id = byTitle(scan({ home: h, busy: idle }), '.npm/_cacache').id;
+  const r = clean([id], { home: h, busy: () => null });
+  assert.equal(r.results[0].status, 'skipped');
+  assert.ok(has('.npm/_cacache/a'));
+});
+
+test('project parts: offered when rebuildable, skipped while the project is open', () => {
+  const { h, put, has } = home();
+  put('Projects/app/package.json', '{}');
+  put('Projects/app/node_modules/m/i.js');
+  const item = byTitle(scan({ home: h, busy: idle }), 'Projects/app/node_modules');
+  assert.equal(item.tier, 'careful');
+  const busy = () => ({ paths: [], cwds: [path.join(h, 'Projects/app')] });
+  assert.equal(clean([item.id], { home: h, busy }).results[0].status, 'skipped');
+  assert.ok(has('Projects/app/node_modules/m/i.js'));
+  assert.equal(clean([item.id], { home: h, busy: idle }).results[0].status, 'removed');
+  assert.ok(!has('Projects/app/node_modules'));
+});
+
+test('a build folder with git-tracked files is not offered', () => {
+  const { h, put } = home();
+  put('Projects/app/package.json', '{}');
+  put('Projects/app/node_modules/mine.js');
+  const dir = path.join(h, 'Projects/app');
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['add', '-f', 'node_modules/mine.js'], { cwd: dir });
+  assert.equal(byTitle(scan({ home: h, busy: idle }), 'Projects/app/node_modules'), undefined);
+});
+
+test('installers move to Trash without overwriting', () => {
+  const { h, put, has } = home();
+  put('Downloads/App.dmg', 'new');
+  put('.Trash/App.dmg', 'old');
+  const item = byTitle(scan({ home: h, busy: idle }), 'App.dmg');
+  assert.equal(clean([item.id], { home: h, busy: idle }).results[0].status, 'trashed');
+  assert.ok(!has('Downloads/App.dmg'));
+  assert.equal(fs.readFileSync(path.join(h, '.Trash/App.dmg'), 'utf8'), 'old');
+  assert.equal(fs.readdirSync(path.join(h, '.Trash')).length, 2);
+});
+
+test('personal folders and unknown ids cannot be removed', () => {
+  const { h, put, has } = home();
+  put('Pictures/photo.jpg');
+  const item = byTitle(scan({ home: h, busy: idle }), 'Pictures');
+  assert.equal(item.tier, 'yours');
+  const r = clean([item.id, '../../etc'], { home: h, busy: idle });
+  assert.deepEqual(r.results.map((x) => x.status), ['skipped', 'skipped']);
+  assert.ok(has('Pictures/photo.jpg'));
+});
+
+test('a .venv is offered only when the project lists what to reinstall', () => {
+  const { h, put } = home();
+  put('Projects/loose/.venv/pyvenv.cfg');
+  put('Projects/listed/.venv/pyvenv.cfg');
+  put('Projects/listed/requirements.txt', 'requests');
+  const s = scan({ home: h, busy: idle });
+  assert.equal(byTitle(s, 'Projects/loose/.venv'), undefined);
+  assert.ok(byTitle(s, 'Projects/listed/.venv'));
+});
+
+test('scanning never runs commands that a project put in its git settings', () => {
+  const { h, put, has } = home();
+  put('Projects/app/package.json', '{}');
+  put('Projects/app/node_modules/m.js');
+  put('evil.sh', `#!/bin/sh\ntouch "${h}/ran"\n`);
+  fs.chmodSync(path.join(h, 'evil.sh'), 0o755);
+  const dir = path.join(h, 'Projects/app');
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['config', 'core.fsmonitor', path.join(h, 'evil.sh')], { cwd: dir });
+  scan({ home: h, busy: idle });
+  assert.ok(!has('ran'));
+});
+
+test('breakdown adds up to the disk and does not count nested items twice', () => {
+  const { h, put } = home();
+  put('Downloads/App.dmg', 'x'.repeat(50000));
+  put('Downloads/notes.txt', 'x'.repeat(50000));
+  const s = scan({ home: h });
+  const b = s.breakdown;
+  const all = s.items.find((i) => i.where === 'Downloads').bytes;
+  const dmg = s.items.find((i) => i.title === 'App.dmg').bytes;
+  assert.equal(b.yours, all - dmg);
+  assert.equal(b.safe, dmg);
+  assert.equal(b.safe + b.careful + b.yours + b.other + b.free, s.disk.total);
+});
+
+test('if git cannot answer, project parts are not offered', () => {
+  const { h, put } = home();
+  put('Projects/app/package.json', '{}');
+  put('Projects/app/node_modules/m.js');
+  put('bin/git', '#!/bin/sh\necho "developer tools are missing" >&2\nexit 1\n');
+  fs.chmodSync(path.join(h, 'bin/git'), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = path.join(h, 'bin');
+  try {
+    assert.equal(byTitle(scan({ home: h }), 'Projects/app/node_modules'), undefined);
+  } finally {
+    process.env.PATH = before;
+  }
+});
