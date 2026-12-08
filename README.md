@@ -19,7 +19,7 @@ Type `/storage-coach` in Claude Code. A page opens on your own computer with a d
 |---|---|---|
 | **Safe** | Developer tool caches, old installers | Caches are deleted. Installers go to the Trash. |
 | **Careful** | `node_modules`, `.venv`, `.next` | Deleted. Reinstall before running that project. |
-| **Yours** (risky) | Large items inside Pictures, Documents, Downloads and others; virtual computers | Moved to the Trash after you type DELETE. Whole folders and photo or music libraries stay locked. |
+| **Yours** (risky) | Large items inside Pictures, Documents, Downloads and others; virtual computers | Locked: view only. If you unlock it, ticked items move to the Trash after you type DELETE. Whole folders and photo or music libraries never unlock. |
 
 ## Install
 
@@ -45,7 +45,7 @@ The first scan can take a few minutes.
 
 - Nothing is ticked for you.
 - Clean first checks what is in use, then asks you to confirm.
-- Your own files need a second step (typing DELETE) and only go to the Trash.
+- Your own files start locked every time. Removing one takes unlocking, ticking, and typing DELETE, and it only goes to the Trash.
 - Items in use are skipped. If that cannot be checked, nothing is removed.
 - A project folder is offered only if it can be rebuilt and holds no files saved in git.
 - Fixed rules in [`core.mjs`](core.mjs) decide what can be removed. The page and the assistant cannot add to them.

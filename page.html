@@ -24,10 +24,15 @@
   *{scrollbar-width:thin;scrollbar-color:var(--other) transparent}
   .headline{font-weight:700;font-size:34px;line-height:1.15;letter-spacing:-.03em;margin:0;font-variant-numeric:tabular-nums;text-wrap:balance}
   .summary p{max-width:68ch}
+  .donuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 12px}
+  .chart{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-top:12px}
+  svg.donut{width:150px;height:150px;flex:none}
+  svg.donut circle{outline:none;transition:stroke-width 160ms var(--ease-out)}
+  svg.donut circle:hover,svg.donut circle:focus-visible{stroke-width:9}
+  svg.donut text.mid{fill:var(--ink);font-size:4.8px;font-weight:700} svg.donut text.sub{font-size:3.4px}
+  .keys{list-style:none;margin:0;padding:0;flex:1;min-width:150px}
+  .keys li{display:flex;align-items:center;gap:2px;font-size:13px;padding:2px 0;font-variant-numeric:tabular-nums}
   .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
-  .stack{display:flex;gap:2px;height:22px;margin:12px 0;border-radius:6px;overflow:hidden}
-  .stack i{min-width:3px}
-  .legend{display:flex;flex-wrap:wrap;gap:6px 18px}
   .barrow{display:grid;grid-template-columns:minmax(0,200px) 1fr 74px;gap:10px;align-items:center;width:100%;border:0;background:none;padding:5px 4px;text-align:left;border-radius:6px}
   .barrow span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .barrow i{display:block;height:12px;border-radius:0 4px 4px 0;min-width:3px}
@@ -121,7 +126,8 @@ const token = new URLSearchParams(location.search).get('t');
 const $ = (id) => document.getElementById(id);
 const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
 const picked = new Set(), open = new Set(), drafts = {};
-let state, working = false;
+let state, working = false, unlocked = false; // your own files start locked every time
+const locked = (item) => !item.removable || (item.tier === 'yours' && !unlocked);
 
 // File names and chat text are untrusted: they are only ever set as text, never as HTML.
 function el(tag, props = {}, ...kids) {
@@ -175,28 +181,45 @@ function tip(node, text) {
 const GROUPS = [
   ['safe', 'Safe', 'Comes back by itself, or can be downloaded again.'],
   ['careful', 'Careful', 'Nothing of yours is lost, but a project needs reinstalling.'],
-  ['yours', 'Yours', 'Risky: your own files. Removing moves them to the Trash and asks twice. Whole folders and photo libraries stay locked.'],
+  ['yours', 'Yours', 'Your own files, shown for you to look at. Locked so nothing is removed by mistake.'],
 ];
 const PARTS = [['safe', 'Safe'], ['careful', 'Careful'], ['yours', 'Yours'], ['other', 'System, apps and other'], ['free', 'Free']];
 const visible = () => state.items.filter((i) => i.bytes >= 1e6); // under 1 MB is noise
 
+// Circle chart: each slice is a dash on a circle whose circumference is 100.
+function donut(title, parts, middle, under) {
+  const total = parts.reduce((n, p) => n + p[2], 0) || 1;
+  const ring = svg('svg', { viewBox: '0 0 42 42', class: 'donut', role: 'img', 'aria-label': title + ': ' + parts.map((p) => p[1] + ' ' + gb(p[2])).join(', ') });
+  const legend = el('ul', { className: 'keys' });
+  let before = 0;
+  for (const [key, name, bytes] of parts) {
+    const share = 100 * bytes / total;
+    if (bytes > 0) {
+      const length = Math.max(share - 0.7, 0.5); // the rest is the gap between slices
+      const slice = svg('circle', { cx: 21, cy: 21, r: 15.9155, fill: 'none', stroke: 'var(--' + key + ')', 'stroke-width': 7,
+        'stroke-dasharray': length + ' ' + (100 - length), 'stroke-dashoffset': 25 - before, tabindex: 0 });
+      tip(slice, name + ': ' + gb(bytes) + ' (' + Math.round(share) + '%)');
+      ring.append(slice);
+    }
+    before += share;
+    legend.append(el('li', {}, dot(key), el('span', { className: 'grow', textContent: name }), el('b', { textContent: gb(bytes) })));
+  }
+  ring.append(svg('text', { x: 21, y: 21, 'text-anchor': 'middle', class: 'mid' }, middle), svg('text', { x: 21, y: 25.5, 'text-anchor': 'middle', class: 'sub' }, under));
+  return el('div', { className: 'card' }, el('h2', { textContent: title }), el('div', { className: 'chart' }, ring, legend));
+}
+
 function summary() {
   const { breakdown: b, disk } = state;
   const sum = (tier) => state.items.filter((i) => i.tier === tier).reduce((n, i) => n + i.bytes, 0);
-  const bar = el('div', { className: 'stack' });
-  const legend = el('div', { className: 'legend' });
-  for (const [key, name] of PARTS) {
-    const share = Math.round(100 * b[key] / disk.total);
-    const seg = el('i', { style: 'flex:' + b[key] + ' 0 0;background:var(--' + key + ')' });
-    tip(seg, name + ': ' + gb(b[key]) + ' (' + share + '%)');
-    if (b[key] > 0) bar.append(seg);
-    legend.append(el('span', {}, dot(key), name + ' ', el('b', { textContent: gb(b[key]) })));
-  }
-  return el('div', { className: 'card summary' },
-    el('p', { className: 'headline', textContent: gb(disk.free) + ' free of ' + gb(disk.total) }),
-    el('p', { textContent: sum('safe') + sum('careful') < 1e6 ? 'There is little left to clear safely. The room is in the items only you can decide on.'
-      : 'You can clear up to ' + gb(sum('safe')) + ' safely, and up to ' + gb(sum('careful')) + ' more if you reinstall projects later.' }),
-    bar, legend, el('p', { className: 'mute', textContent: 'Approximate: some files share space.' }));
+  const found = b.safe + b.careful + b.yours;
+  return el('div', {},
+    el('div', { className: 'card summary' },
+      el('p', { className: 'headline', textContent: gb(disk.free) + ' free of ' + gb(disk.total) }),
+      el('p', { textContent: sum('safe') + sum('careful') < 1e6 ? 'There is little left to clear safely. The room is in the items only you can decide on.'
+        : 'You can clear up to ' + gb(sum('safe')) + ' safely, and up to ' + gb(sum('careful')) + ' more if you reinstall projects later.' })),
+    el('div', { className: 'donuts' },
+      donut('What fills your disk', PARTS.map(([key, name]) => [key, name, b[key]]), Math.round(100 * (disk.total - disk.free) / disk.total) + '%', 'used'),
+      donut('What the scan found', GROUPS.map(([key, name]) => [key, name, b[key]]), gb(found), 'in total')));
 }
 
 function biggest() {
@@ -258,7 +281,7 @@ function dashboard() {
 
 function itemCard(item) {
   const card = el('div', { className: 'item' + (picked.has(item.id) ? ' picked' : ''), id: 'i' + item.id });
-  const tick = el('input', { type: 'checkbox', checked: picked.has(item.id), disabled: !item.removable });
+  const tick = el('input', { type: 'checkbox', checked: picked.has(item.id), disabled: locked(item) });
   tick.setAttribute('aria-label', 'Select ' + item.title);
   tick.onchange = () => { tick.checked ? picked.add(item.id) : picked.delete(item.id); card.classList.toggle('picked', tick.checked); footer(); };
   const more = el('button', { className: 'link', textContent: open.has(item.id) ? 'Hide details' : 'What is this?' });
@@ -307,6 +330,18 @@ function render() {
       const all = el('button', { textContent: 'Select all safe' });
       all.onclick = () => { items.forEach((i) => picked.add(i.id)); render(); };
       head.append(all);
+    }
+    if (tier === 'yours') {
+      const lock = el('button', { id: 'lock', textContent: unlocked ? 'Lock again' : 'Unlock (risky)' });
+      lock.setAttribute('aria-pressed', unlocked);
+      lock.onclick = () => {
+        unlocked = !unlocked;
+        if (!unlocked) items.forEach((i) => picked.delete(i.id));
+        render();
+        $('lock').focus();
+      };
+      head.append(lock);
+      if (unlocked) head.firstChild.append(el('p', { textContent: 'Unlocked: ticked items move to the Trash after you type DELETE. Whole folders and photo libraries stay locked.' }));
     }
     lists.append(head, el('div', { className: 'card list' }, ...items.map(itemCard)));
   }

@@ -14,7 +14,7 @@
 - Sizes say "up to"; the result is measured free space before and after.
 - Anything in use is skipped. If use cannot be checked, nothing is removed.
 - Installers go to the Trash. Caches and rebuildable project parts are deleted (no undo, said on screen).
-- Your own files: only large items inside personal folders and virtual computers, to the Trash, after typing DELETE. Whole folders and Apple libraries stay locked.
+- Your own files: only large items inside personal folders and virtual computers, to the Trash, after typing DELETE. Locked (view only) until the user unlocks. Whole folders and Apple libraries never unlock.
 - Report page after each clean.
 - Dashboard with disk split, biggest items and free space over time. Chat window answered by the assistant.
 - One-command install, started with /storage-coach.
