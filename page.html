@@ -69,11 +69,21 @@
   #say{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
   @media (min-width:1180px){.wrap,footer{transition:margin 250ms var(--ease-drawer)} body.chatting .wrap,body.chatting footer{margin-right:360px} #chat{bottom:0}}
   @media (max-width:640px){.barrow{grid-template-columns:minmax(0,110px) 1fr 66px} footer div{gap:8px} footer .grow{flex-basis:100%}}
+  /* Loading: typing dots while the assistant thinks, a spinner on anything still working. */
+  .dots{display:inline-flex;gap:4px;align-items:center;height:1.5em}
+  .dots i{width:7px;height:7px;border-radius:50%;background:var(--mute);animation:blink 1s ease-in-out infinite}
+  .dots i:nth-child(2){animation-delay:.15s} .dots i:nth-child(3){animation-delay:.3s}
+  @keyframes blink{0%,80%,100%{opacity:.25;transform:none}40%{opacity:1;transform:translateY(-3px)}}
+  .busy::before{content:"";display:inline-block;width:.85em;height:.85em;margin-right:7px;vertical-align:-.08em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .6s linear infinite}
+  button.busy:disabled{opacity:.8;cursor:progress}
+  @keyframes spin{to{transform:rotate(1turn)}}
+  @keyframes pulse{50%{opacity:.35}}
+  @media (prefers-reduced-motion:reduce){ .dots i{animation-name:pulse} .busy::before{animation:pulse 1s ease-in-out infinite}}
   @media (prefers-reduced-motion:reduce){*{transition-property:opacity,visibility,background-color,border-color!important} button:active,dialog,.bubble{transform:none!important} #chat{transform:none;opacity:0} body.chatting #chat{opacity:1}}
 </style>
 <div class="wrap">
   <h1>Storage Coach</h1>
-  <p id="disk" class="mute" role="status">Loading…</p>
+  <p id="disk" class="mute busy" role="status">Loading…</p>
   <section id="dash" aria-label="Dashboard"></section>
   <p class="mute" style="margin-top:24px">Nothing is ticked for you. Nothing is removed until you confirm.</p>
   <main id="lists"></main>
@@ -116,6 +126,18 @@ function svg(tag, attrs = {}, ...kids) {
   return node;
 }
 const dot = (name) => el('span', { className: 'dot', style: 'background:var(--' + name + ')' });
+const dots = () => {
+  const d = el('span', { className: 'dots' }, el('i'), el('i'), el('i'));
+  d.setAttribute('role', 'status');
+  d.setAttribute('aria-label', 'The assistant is thinking');
+  return d;
+};
+// Spinner on a button (or line) while its request is running.
+function busy(node, on) {
+  node.classList.toggle('busy', on);
+  node.setAttribute('aria-busy', on);
+  if ('disabled' in node) node.disabled = on;
+}
 async function api(path, body) {
   const res = body
     ? await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': token }, body: JSON.stringify(body) })
@@ -241,16 +263,25 @@ function itemCard(item) {
     info.append(el('p', { textContent: item.explain }), el('p', { className: 'mute', textContent: item.impact }));
     for (const m of state.threads[item.id] || [])
       info.append(el('div', { className: 'msg', textContent: (m.who === 'you' ? 'You: ' : 'Assistant: ') + m.text }));
+    const thread = state.threads[item.id] || [];
+    if (thread.length && thread[thread.length - 1].who === 'you') info.append(el('div', { className: 'msg' }, dots()));
     const input = el('input', { type: 'text', value: drafts[item.id] || '', placeholder: 'Ask about this item' });
     input.setAttribute('aria-label', 'Ask about ' + item.title);
     input.oninput = () => (drafts[item.id] = input.value);
-    const form = el('form', { className: 'ask' }, input, el('button', { textContent: 'Send' }));
+    const submit = el('button', { textContent: 'Send' });
+    const form = el('form', { className: 'ask' }, input, submit);
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (!input.value.trim()) return;
-      state = await api('/ask', { id: item.id, question: input.value });
-      delete drafts[item.id];
-      render();
+      busy(submit, true);
+      try {
+        state = await api('/ask', { id: item.id, question: input.value });
+        delete drafts[item.id];
+        render();
+      } catch (err) {
+        busy(submit, false);
+        dialog('Question not sent', [err.message], [['Close']]);
+      }
     };
     info.append(form);
   }
@@ -297,7 +328,7 @@ function dialog(title, lines, buttons) {
 }
 
 async function run(practice) {
-  working = true; footer();
+  working = true; busy($('go'), true);
   $('picked').textContent = practice ? 'Checking…' : 'Cleaning…';
   try {
     const r = await api('/clean', { ids: [...picked], practice, confirm: !practice });
@@ -311,7 +342,7 @@ async function run(practice) {
   } catch (e) {
     dialog('Something went wrong', [e.message], [['Close']]);
   }
-  working = false; render();
+  working = false; busy($('go'), false); render();
 }
 
 // Minimal formatting: **bold** and "- " bullets, built as text nodes.
@@ -331,17 +362,25 @@ function renderChat() {
   drawn = messages.length;
   if (!messages.length)
     log.append(el('p', { className: 'mute note', textContent: 'Ask anything. The assistant explains; only your ticks and confirmation remove things.' }));
-  else if (messages[messages.length - 1].who === 'you')
-    log.append(el('p', { className: 'mute note', textContent: 'Waiting for the assistant… If you started this page from Terminal, no assistant is connected.' }));
+  else if (messages[messages.length - 1].who === 'you') {
+    const slow = el('p', { className: 'mute', hidden: true, textContent: 'Still waiting. If you started this page from Terminal, no assistant is connected.' });
+    log.append(el('div', { className: 'note' }, el('div', { className: 'bubble' }, dots()), slow));
+    setTimeout(() => { slow.hidden = false; log.scrollTop = log.scrollHeight; }, 20000);
+  }
   log.scrollTop = log.scrollHeight;
 }
 async function send(message) {
+  const button = $('say').querySelector('button');
+  if (button.disabled) return;
+  busy(button, true);
   try {
     state = await api('/chat', { message });
     renderChat();
     return true;
   } catch (err) {
     dialog('Message not sent', [err.message], [['Close']]);
+  } finally {
+    busy(button, false);
   }
 }
 for (const question of ['Why is my Mac full?', 'What should I remove first?', 'What grew recently?']) {
@@ -373,16 +412,17 @@ $('go').onclick = () => {
     [['Cancel'], ['Yes, clean', () => run(false), 'main']]);
 };
 $('rescan').onclick = async () => {
-  $('rescan').disabled = true;
+  busy($('rescan'), true); busy($('disk'), true);
   $('disk').textContent = 'Scanning, this can take a few minutes…';
   try { state = await api('/rescan', {}); render(); }
   catch (e) { dialog('Scan failed', [e.message], [['Close']]); }
-  $('rescan').disabled = false;
+  busy($('rescan'), false); busy($('disk'), false);
 };
 
 (async () => {
   try {
     state = await api('/state');
+    busy($('disk'), false);
     render();
     renderChat();
     let seen = JSON.stringify(state.threads);
@@ -394,8 +434,9 @@ $('rescan').onclick = async () => {
       renderChat();
       const typing = document.activeElement && document.activeElement.closest('.ask');
       if (!typing) { seen = JSON.stringify(next.threads); render(); }
-    }, 3000);
+    }, 1500);
   } catch (e) {
+    busy($('disk'), false);
     $('disk').textContent = 'Could not load: ' + e.message;
   }
 })();
