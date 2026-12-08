@@ -193,3 +193,56 @@ test('a permission failure is explained in plain words', () => {
   assert.match(r.note, /refused permission/);
   assert.doesNotMatch(r.note, /EACCES/);
 });
+
+const big = { bigBytes: 1000 };
+
+test('large things inside personal folders can go to the Trash, only with the extra yes', () => {
+  const { h, put, has } = home();
+  put('Movies/holiday.mov');
+  const s = scan({ home: h, ...big });
+  const folder = s.items.find((i) => i.where === 'Movies');
+  const file = s.items.find((i) => i.where === 'Movies/holiday.mov');
+  assert.equal(folder.removable, false);
+  assert.equal(file.tier, 'yours');
+  assert.equal(file.removable, true);
+  assert.equal(clean([file.id], { home: h, busy: idle }).results[0].status, 'skipped');
+  assert.ok(has('Movies/holiday.mov'));
+  assert.equal(clean([file.id], { home: h, busy: idle, practice: true }).results[0].status, 'would-trash');
+  const r = clean([folder.id, file.id], { home: h, busy: idle, allowYours: true });
+  assert.deepEqual(r.results.map((x) => x.status), ['skipped', 'trashed']);
+  assert.ok(has('Movies'));
+  assert.ok(has('.Trash/holiday.mov'));
+});
+
+test('photo and music libraries are never removable', () => {
+  const { h, put, has } = home();
+  put('Pictures/Photos Library.photoslibrary/database');
+  put('Music/Music/Media/song');
+  const s = scan({ home: h, ...big });
+  for (const where of ['Pictures/Photos Library.photoslibrary', 'Music/Music']) {
+    const item = s.items.find((i) => i.where === where);
+    assert.equal(item.removable, false, where);
+    assert.equal(clean([item.id], { home: h, busy: idle, allowYours: true }).results[0].status, 'skipped');
+  }
+  assert.ok(has('Pictures/Photos Library.photoslibrary/database'));
+});
+
+test('a virtual computer goes to the Trash where it can be seen', () => {
+  const { h, put, has } = home();
+  put('.colima/disk');
+  const item = scan({ home: h }).items.find((i) => i.where === '.colima');
+  const r = clean([item.id], { home: h, busy: idle, allowYours: true }).results[0];
+  assert.equal(r.status, 'trashed');
+  assert.ok(has('.Trash/colima/disk'));
+  assert.match(r.note, /\.colima/);
+});
+
+test('breakdown stays right when listed things sit inside each other', () => {
+  const { h, put } = home();
+  put('Documents/app/package.json', '{}');
+  put('Documents/app/node_modules/m.js', 'x'.repeat(40000));
+  put('Documents/app/code.js', 'x'.repeat(40000));
+  const s = scan({ home: h, ...big });
+  const folder = s.items.find((i) => i.where === 'Documents');
+  assert.equal(s.breakdown.yours + s.breakdown.careful, folder.bytes);
+});

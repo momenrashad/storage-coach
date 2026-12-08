@@ -125,3 +125,16 @@ test('odd characters in folder names are stripped before the assistant sees them
   await post('/ask', { id, question: 'what is this?' });
   assert.doesNotMatch(events[0].where, /[\p{Cc}\p{Cf}]/u);
 });
+
+test('removing your own files needs the second confirmation', async (t) => {
+  const { post, home } = await boot(t);
+  fs.mkdirSync(path.join(home, '.colima'));
+  fs.writeFileSync(path.join(home, '.colima/disk'), 'x');
+  const state = await (await post('/rescan', {})).json();
+  const id = state.items.find((i) => i.where === '.colima').id;
+  const first = await (await post('/clean', { ids: [id], confirm: true })).json();
+  assert.equal(first.results[0].status, 'skipped');
+  assert.ok(fs.existsSync(path.join(home, '.colima/disk')));
+  const second = await (await post('/clean', { ids: [id], confirm: true, confirmYours: true })).json();
+  assert.equal(second.results[0].status, 'trashed');
+});

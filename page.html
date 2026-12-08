@@ -43,6 +43,7 @@
   .item.picked{background:color-mix(in srgb,var(--accent) 9%,transparent)}
   .item.found{outline:2px solid var(--accent);outline-offset:-2px}
   .item p{max-width:68ch}
+  .danger{border:1px solid var(--careful);border-radius:10px;padding:10px 12px;margin-top:12px;display:grid;gap:6px}
   .results h3{font-size:14px;margin:14px 0 2px} .results ul{margin:0;padding-left:18px} .results li{margin:2px 0}
   .row{display:flex;gap:10px;align-items:flex-start}
   input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
@@ -100,10 +101,9 @@
 </div>
 <footer><div>
   <span class="grow" id="picked">Nothing selected</span>
-  <label><input type="checkbox" id="practice" checked> Practice mode (removes nothing)</label>
   <button id="toggle" aria-controls="chat">Chat</button>
   <button id="rescan">Scan again</button>
-  <button class="main" id="go" disabled>Preview</button>
+  <button class="main" id="go" disabled>Clean</button>
 </div></footer>
 <aside id="chat" aria-label="Chat with the assistant">
   <header><b>Ask about your storage</b><button id="shut">Close</button></header>
@@ -175,7 +175,7 @@ function tip(node, text) {
 const GROUPS = [
   ['safe', 'Safe', 'Comes back by itself, or can be downloaded again.'],
   ['careful', 'Careful', 'Nothing of yours is lost, but a project needs reinstalling.'],
-  ['yours', 'Yours', 'Shown so you know. This tool never removes it.'],
+  ['yours', 'Yours', 'Risky: your own files. Removing moves them to the Trash and asks twice. Whole folders and photo libraries stay locked.'],
 ];
 const PARTS = [['safe', 'Safe'], ['careful', 'Careful'], ['yours', 'Yours'], ['other', 'System, apps and other'], ['free', 'Free']];
 const visible = () => state.items.filter((i) => i.bytes >= 1e6); // under 1 MB is noise
@@ -319,7 +319,6 @@ function footer() {
   for (const id of picked) if (!state.items.some((i) => i.id === id)) picked.delete(id);
   const bytes = state.items.filter((i) => picked.has(i.id)).reduce((sum, i) => sum + i.bytes, 0);
   $('picked').textContent = picked.size ? picked.size + ' selected, up to ' + gb(bytes) : 'Nothing selected';
-  $('go').textContent = $('practice').checked ? 'Preview' : 'Clean';
   $('go').disabled = working || !picked.size;
 }
 
@@ -352,30 +351,56 @@ function results(list) {
   return box;
 }
 
-function confirmClean() {
-  const items = state.items.filter((i) => picked.has(i.id));
-  const bytes = items.reduce((n, i) => n + i.bytes, 0);
-  dialog('Remove ' + items.length + ' item(s), up to ' + gb(bytes) + '?',
-    items.map((i) => el('p', {}, el('b', { textContent: i.title }), el('br'), el('span', { className: 'mute', textContent: i.where + '. ' + i.impact }))),
-    [['Cancel'], ['Yes, clean', () => run(false), 'main']]);
+// Before asking, check what would really happen, so the question lists what is in use and will be left alone.
+async function confirmClean() {
+  if (working) return;
+  working = true; busy($('go'), true);
+  $('picked').textContent = 'Checking…';
+  let check;
+  try {
+    check = await api('/clean', { ids: [...picked], practice: true });
+  } catch (e) {
+    dialog('Something went wrong', [e.message], [['Close']]);
+  }
+  working = false; busy($('go'), false); footer();
+  if (!check) return;
+
+  const going = check.results.filter((x) => x.status.startsWith('would'));
+  if (!going.length) return dialog('Nothing can be removed right now', [results(check.results)], [['Close']]);
+  const chosen = going.map((x) => state.items.find((i) => i.id === x.id)).filter(Boolean);
+  const mine = chosen.filter((i) => i.tier === 'yours');
+  const body = chosen.map((i) => el('p', {}, el('b', { textContent: i.title }), ' ' + gb(i.bytes), el('br'),
+    el('span', { className: 'mute', textContent: i.where + '. ' + i.impact })));
+  const left = check.results.filter((x) => !x.status.startsWith('would'));
+  if (left.length) body.push(results(left));
+  const ids = going.map((x) => x.id);
+  let word;
+  if (mine.length) {
+    word = el('input', { type: 'text', autocomplete: 'off', placeholder: 'DELETE' });
+    word.setAttribute('aria-label', 'Type DELETE to confirm');
+    body.push(el('div', { className: 'danger' },
+      el('p', {}, el('b', { textContent: mine.length + ' of these are your own files.' }), ' Type DELETE to confirm.'), word));
+  }
+  dialog('Remove ' + chosen.length + ' item(s), up to ' + gb(chosen.reduce((n, i) => n + i.bytes, 0)) + '?', body,
+    [['Cancel'], ['Yes, clean', () => run(ids, mine.length > 0), 'main']]);
+  if (word) {
+    const yes = $('box').querySelector('menu button.main');
+    yes.disabled = true;
+    word.oninput = () => (yes.disabled = word.value.trim() !== 'DELETE');
+  }
 }
 
-async function run(practice) {
+async function run(ids, confirmYours) {
   working = true; busy($('go'), true);
-  $('picked').textContent = practice ? 'Checking…' : 'Cleaning…';
+  $('picked').textContent = 'Cleaning…';
   try {
-    const r = await api('/clean', { ids: [...picked], practice, confirm: !practice });
-    if (practice) {
-      const can = r.results.some((x) => x.status.startsWith('would'));
-      dialog('Practice: nothing was removed', [results(r.results)],
-        can ? [['Close'], ['Clean these for real', () => { $('practice').checked = false; footer(); confirmClean(); }, 'main']] : [['Close']]);
-    } else {
-      const gained = Math.max(0, r.freeAfter - r.freeBefore);
-      picked.clear();
-      state = await api('/state');
-      dialog(gained >= 1e6 ? 'Done: ' + gb(gained) + ' more free' : 'Finished',
-        ['Free space went from ' + gb(r.freeBefore) + ' to ' + gb(r.freeAfter) + ' (measured).', results(r.results)], [['Close']]);
-    }
+    const r = await api('/clean', { ids, confirm: true, confirmYours });
+    const gained = Math.max(0, r.freeAfter - r.freeBefore);
+    picked.clear();
+    state = await api('/state');
+    const lines = ['Free space went from ' + gb(r.freeBefore) + ' to ' + gb(r.freeAfter) + ' (measured).'];
+    if (r.results.some((x) => x.status === 'trashed')) lines.push('Items in the Trash free space only after you empty it.');
+    dialog(gained >= 1e6 ? 'Done: ' + gb(gained) + ' more free' : 'Finished', [...lines, results(r.results)], [['Close']]);
   } catch (e) {
     dialog('Something went wrong', [e.message], [['Close']]);
   }
@@ -442,8 +467,7 @@ $('say').onsubmit = async (e) => {
 showChat(innerWidth >= 1180);
 addEventListener('resize', () => showChat(chatting()));
 
-$('practice').onchange = footer;
-$('go').onclick = () => ($('practice').checked ? run(true) : confirmClean());
+$('go').onclick = confirmClean;
 $('rescan').onclick = async () => {
   busy($('rescan'), true); busy($('disk'), true);
   $('disk').textContent = 'Scanning, this can take a few minutes…';

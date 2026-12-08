@@ -120,7 +120,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
         const practice = body.practice === true;
         if (!Array.isArray(body.ids) || !body.ids.length) return send(400, { error: 'pick at least one item' });
         if (!practice && body.confirm !== true) return send(400, { error: 'confirmation needed' });
-        const result = clean(body.ids.map(String), { home, busy, practice });
+        const result = clean(body.ids.map(String), { home, busy, practice, allowYours: body.confirmYours === true });
         if (!practice) {
           report = reportHtml(result);
           fs.writeFileSync(path.join(session, 'report.html'), report);

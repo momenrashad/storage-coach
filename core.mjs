@@ -17,7 +17,11 @@ const CACHES = [
   ['Library/Caches/pnpm', 'pnpm downloads'],
   ['Library/Caches/node-gyp', 'Node build downloads'],
 ];
-const PERSONAL = ['Pictures', 'Movies', 'Music', 'Documents', 'Downloads', '.colima', 'Library/Application Support/Claude/vm_bundles'];
+const PERSONAL = ['Pictures', 'Movies', 'Music', 'Documents', 'Downloads'];
+const MACHINES = ['.colima', 'Library/Application Support/Claude/vm_bundles'];
+// Apple libraries hold a whole collection in one place. Shown, never removed.
+const LIBRARY = /\.(photoslibrary|aplibrary|migratedphotolibrary|musiclibrary|tvlibrary)$|^(Music\/Music|Movies\/TV|Pictures\/Photo Booth Library)$/i;
+const INSTALLER = /\.(dmg|pkg|iso)$/i;
 const NAMES = { '.colima': 'Docker virtual computer (Colima)', 'Library/Application Support/Claude/vm_bundles': 'Claude app virtual computer' };
 const PROJECT_ROOTS = ['Desktop', 'Projects', 'Documents'];
 
@@ -34,9 +38,17 @@ const TEXT = {
     explain: 'Parts a project downloaded or built. Your own code is not touched.',
     impact: 'Reinstall or rebuild before running the project. No undo.',
   },
-  yours: {
+  folder: {
     explain: 'Your own files. Only you know what matters here.',
-    impact: 'Never removed by this tool. Review it yourself or move it to another drive.',
+    impact: 'The folder itself is never removed. Pick large items inside it, or move things to another drive.',
+  },
+  file: {
+    explain: 'Something of yours. It may exist nowhere else.',
+    impact: 'Moves to the Trash, so you can put it back. If iCloud syncs this folder, it also leaves your other devices. Space returns only after you empty the Trash.',
+  },
+  vm: {
+    explain: 'A second computer inside your Mac. It can hold databases and files that exist nowhere else.',
+    impact: 'Moves to the Trash. Its app stops working until you put it back or set it up again. Space returns only after you empty the Trash.',
   },
 };
 
@@ -127,31 +139,44 @@ function candidates(home) {
   for (const [rel, title] of CACHES) add('safe', rel, title);
   for (const folder of ['Downloads', 'Desktop'])
     for (const name of list(path.join(home, folder)))
-      if (/\.(dmg|pkg|iso)$/i.test(name)) add('installer', path.join(folder, name), name);
+      if (INSTALLER.test(name)) add('installer', path.join(folder, name), name);
   const parts = [];
   for (const root of PROJECT_ROOTS) findParts(path.join(home, root), 1, parts);
   for (const p of parts) {
     const rel = path.relative(home, p);
     if (rebuildable(p) && !gitTracked(p)) add('careful', rel, `${path.basename(p)} in ${path.basename(path.dirname(p))}`);
   }
-  for (const rel of PERSONAL) add('yours', rel, NAMES[rel] || rel);
+  for (const rel of PERSONAL) {
+    add('folder', rel, rel);
+    for (const name of list(path.join(home, rel))) {
+      const inside = `${rel}/${name}`;
+      if (name.startsWith('.') || (INSTALLER.test(name) && (rel === 'Downloads')) || PROJECT_ROOTS.includes(inside)) continue;
+      add(LIBRARY.test(inside) ? 'folder' : 'file', inside, name);
+    }
+  }
+  for (const rel of MACHINES) add('vm', rel, NAMES[rel]);
   return found;
 }
 
 const idOf = (p) => crypto.createHash('sha256').update(p).digest('hex').slice(0, 12);
 
-export function scan({ home = os.homedir() } = {}) {
+const TIER = { installer: 'safe', safe: 'safe', careful: 'careful', folder: 'yours', file: 'yours', vm: 'yours' };
+
+// Single items inside personal folders are only worth listing when they are large.
+export function scan({ home = os.homedir(), bigBytes = 1e8 } = {}) {
   const items = candidates(home)
     .map((c) => ({
       id: idOf(c.path),
       title: c.title,
       where: c.where,
-      tier: c.kind === 'installer' ? 'safe' : c.kind,
-      removable: c.kind !== 'yours',
+      tier: TIER[c.kind],
+      removable: c.kind !== 'folder',
       bytes: size(c.path),
+      big: c.kind !== 'file',
       ...TEXT[c.kind],
     }))
-    .filter((i) => i.bytes > 0)
+    .filter((i) => i.bytes > 0 && (i.big || i.bytes >= bigBytes))
+    .map(({ big, ...item }) => item)
     .sort((a, b) => b.bytes - a.bytes);
   const space = disk(home);
   return { disk: space, items, breakdown: breakdown(items, space), scannedAt: new Date().toISOString() };
@@ -160,17 +185,21 @@ export function scan({ home = os.homedir() } = {}) {
 // Whole-disk split for the dashboard. A folder of yours loses whatever is listed separately inside it.
 function breakdown(items, { total, free }) {
   const sum = { safe: 0, careful: 0, yours: 0 };
+  const own = new Map(items.map((i) => [i, i.bytes]));
   for (const item of items) {
-    const inside = item.removable ? 0 : items.filter((i) => i.removable && i.where.startsWith(item.where + path.sep)).reduce((n, i) => n + i.bytes, 0);
-    sum[item.tier] += Math.max(0, item.bytes - inside);
+    // Take each item out of the closest listed folder that contains it, so nothing counts twice.
+    const parent = items.filter((p) => item.where.startsWith(p.where + path.sep)).sort((a, b) => b.where.length - a.where.length)[0];
+    if (parent) own.set(parent, own.get(parent) - item.bytes);
   }
+  for (const item of items) sum[item.tier] += Math.max(0, own.get(item));
   return { ...sum, other: Math.max(0, total - free - sum.safe - sum.careful - sum.yours), free };
 }
 
 function toTrash(home, p) {
   const trash = path.join(home, '.Trash');
   fs.mkdirSync(trash, { recursive: true });
-  const { name, ext } = path.parse(p);
+  // A leading dot would hide it inside the Trash.
+  const { name, ext } = path.parse(path.join(path.dirname(p), path.basename(p).replace(/^\./, '')));
   let dest = path.join(trash, name + ext);
   for (let n = 2; lstat(dest); n++) dest = path.join(trash, `${name} ${n}${ext}`);
   fs.renameSync(p, dest);
@@ -178,8 +207,10 @@ function toTrash(home, p) {
 
 const rm = (p) => fs.rmSync(p, { recursive: true, force: true });
 
-function cleanOne(home, item, busy, practice) {
-  if (item.kind === 'yours') return { status: 'skipped', note: 'Your own files are never removed.' };
+function cleanOne(home, item, busy, practice, allowYours) {
+  if (item.kind === 'folder') return { status: 'skipped', note: 'This folder or library is never removed.' };
+  const mine = item.kind === 'file' || item.kind === 'vm';
+  if (mine && !practice && !allowYours) return { status: 'skipped', note: 'Your own files need the extra confirmation.' };
   if (!busy) return { status: 'skipped', note: 'Could not check what is in use, so nothing was removed.' };
   const p = item.path;
 
@@ -196,15 +227,16 @@ function cleanOne(home, item, busy, practice) {
   const project = path.dirname(p);
   const open = item.kind === 'careful' && busy.cwds.some((c) => within(c, project));
   if (open || isBusy(busy, p)) return { status: 'skipped', note: 'In use right now. Close it and try again.' };
-  if (item.kind === 'installer') {
+  if (item.kind === 'installer' || mine) {
     if (!practice) toTrash(home, p);
-    return { status: practice ? 'would-trash' : 'trashed', note: '' };
+    const hidden = path.basename(p).startsWith('.');
+    return { status: practice ? 'would-trash' : 'trashed', note: hidden ? `To restore it, rename it back to ${path.basename(p)}.` : '' };
   }
   if (!practice) rm(p);
   return { status: practice ? 'would-remove' : 'removed', note: '' };
 }
 
-export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false } = {}) {
+export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false, allowYours = false } = {}) {
   // Re-derive the list now: an id from an old page can only match something that still qualifies.
   const known = new Map(candidates(home).map((c) => [idOf(c.path), c]));
   const freeBefore = disk(home).free;
@@ -214,7 +246,7 @@ export function clean(ids, { home = os.homedir(), busy = busyNow, practice = fal
     if (!item) return { id, title: 'Unknown item', status: 'skipped', note: 'No longer there. Scan again.', bytes: 0 };
     const bytes = size(item.path);
     try {
-      return { id, title: item.title, where: item.where, bytes, ...cleanOne(home, item, held, practice) };
+      return { id, title: item.title, where: item.where, bytes, ...cleanOne(home, item, held, practice, allowYours) };
     } catch (e) {
       const note = ['EACCES', 'EPERM'].includes(e.code)
         ? 'Your Mac refused permission, so some or all of it was left in place.'

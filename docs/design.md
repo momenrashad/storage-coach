@@ -10,11 +10,11 @@
 
 ## Version 1 (Mac only)
 - Fixed rules decide what can be removed; the assistant only explains.
-- Nothing ticked in advance. Real cleaning needs a confirmation. Practice mode changes nothing.
+- Nothing ticked in advance. Clean checks what is in use, then asks for confirmation.
 - Sizes say "up to"; the result is measured free space before and after.
 - Anything in use is skipped. If use cannot be checked, nothing is removed.
 - Installers go to the Trash. Caches and rebuildable project parts are deleted (no undo, said on screen).
-- Personal folders are shown, never removed.
+- Your own files: only large items inside personal folders and virtual computers, to the Trash, after typing DELETE. Whole folders and Apple libraries stay locked.
 - Report page after each clean.
 - Dashboard with disk split, biggest items and free space over time. Chat window answered by the assistant.
 - One-command install, started with /storage-coach.
