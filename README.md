@@ -69,8 +69,6 @@ Knows a folder that is safe to remove? Open a pull request with the rule and a t
 node --test
 ```
 
-## Credits
+## License
 
-The page-plus-assistant idea is inspired by [grill-with-ui](https://github.com/jasonku09/grill-with-ui) by Jason Ku.
-
-[MIT License](LICENSE)
+[MIT](LICENSE)

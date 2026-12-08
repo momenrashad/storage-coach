@@ -29,7 +29,10 @@ export function reply({ session, text }) {
   say(session, 'chat', 'assistant', text);
 }
 
-const esc =(s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Folder names are chosen by whoever made the file: no hidden or line-breaking characters, and not too long.
+const plain = (s) => String(s).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').slice(0, 300);
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const gb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 1e6))} MB`);
 
 function reportHtml(r) {
@@ -110,7 +113,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
         const question = String(body.question || '').trim().slice(0, 500);
         if (!item || !question) return send(400, { error: 'item and question needed' });
         say(session, item.id, 'you', question);
-        emit({ type: 'question', id: item.id, where: item.where, tier: item.tier, bytes: item.bytes, question, session });
+        emit({ type: 'question', id: item.id, where: plain(item.where), tier: item.tier, bytes: item.bytes, question, session });
         return send(200, state());
       }
       if (url.pathname === '/clean') {
@@ -144,6 +147,11 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
 
 async function main([command, ...args]) {
   const flag = (name) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1]; };
+  // Free text never goes through the shell, where it could be run as a command.
+  const fromFile = () => {
+    if (!flag('text-file')) throw new Error('--text-file <path> is required');
+    return fs.readFileSync(flag('text-file'), 'utf8').trim();
+  };
   if (command === 'serve') {
     if (process.platform !== 'darwin') throw new Error('Storage Coach supports macOS only for now.');
     const session = flag('session') || fs.mkdtempSync(path.join(os.tmpdir(), 'storage-coach-'));
@@ -152,13 +160,13 @@ async function main([command, ...args]) {
     console.log(JSON.stringify({ type: 'ready', url: app.url, session }));
     if (args.includes('--open')) spawn('open', [app.url], { stdio: 'ignore' });
   } else if (command === 'answer') {
-    answer({ session: flag('session'), id: flag('id'), text: flag('text') });
+    answer({ session: flag('session'), id: flag('id'), text: fromFile() });
     console.log('ok');
   } else if (command === 'reply') {
-    reply({ session: flag('session'), text: flag('text') });
+    reply({ session: flag('session'), text: fromFile() });
     console.log('ok');
   } else {
-    console.log('usage: server.mjs serve [--open] | answer --session <dir> --id <id> --text <answer> | reply --session <dir> --text <answer>');
+    console.log('usage: server.mjs serve [--open] | answer --session <dir> --id <id> --text-file <path> | reply --session <dir> --text-file <path>');
   }
 }
 

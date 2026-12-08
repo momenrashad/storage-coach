@@ -4,8 +4,8 @@
 **What:** an assistant skill that opens a local page: see, learn, choose, clean, report.
 
 ## Approaches
-- A. Own page in the grill-with-ui style (chosen): fits sizes, ticks, reports.
-- B. Reuse grill-with-ui's page: question-and-answer shape does not fit.
+- A. Own local page, driven by the assistant (chosen): fits sizes, ticks, reports.
+- B. Questions and answers only, no dashboard: does not fit sizes and ticks.
 - C. Standalone app: far more work, not the experience asked for.
 
 ## Version 1 (Mac only)
