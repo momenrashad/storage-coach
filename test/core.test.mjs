@@ -357,3 +357,28 @@ test('files left out of uploads also block removal, but rebuildable ones do not'
   put('proj/data/readings.csv');
   assert.match(check(h, 'proj').reason, /not saved or uploaded/);
 });
+
+test('a project with any unusual git setting or a nested project link is blocked without running it', () => {
+  for (const [key, value] of [['log.showSignature', 'true'], ['gpg.program', 'x'], ['core.sshCommand', 'x'], ['extensions.worktreeConfig', 'true'], ['diff.external', 'x']]) {
+    const { h, put } = home();
+    put('proj/a.txt', 'a');
+    const repo = path.join(h, 'proj');
+    const remote = path.join(h, 'remote.git');
+    git(h, 'init', '-q', '--bare', remote);
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'one');
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '-q', 'origin', 'main');
+    assert.equal(check(h, 'proj').reason, null);
+    git(repo, 'config', key, value);
+    assert.ok(check(h, 'proj').reason, key);
+  }
+  const { h, put, has } = home();
+  put('proj/a.txt', 'a');
+  const repo = path.join(h, 'proj');
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},inner`);
+  assert.ok(check(h, 'proj').reason);
+  assert.ok(!has('ran'));
+});

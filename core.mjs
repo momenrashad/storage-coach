@@ -302,13 +302,19 @@ function repositories(dir, depth = 0, out = []) {
   return out;
 }
 
+// Git settings can name programs to run, so only ordinary ones are accepted. Anything else blocks removal.
+const ORDINARY = /^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|autocrlf|symlinks)|remote\..+\.(url|pushurl|fetch)|branch\..+\.(remote|merge|rebase|vscode-merge-base|gh-merge-base)|user\.(name|email))=/i;
+
 // True only when we can show that everything is committed and also exists on a remote.
 function savedAndUploaded(repo) {
-  const run = (...args) => spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', repo, ...args],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const off = ['core.fsmonitor=false', 'core.hooksPath=/dev/null', 'log.showSignature=false', 'gpg.program=false'].flatMap((c) => ['-c', c]);
+  const run = (...args) => spawnSync('git', ['--no-optional-locks', ...off, '-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const settings = run('config', '--local', '--includes', '--list'); // reading settings runs nothing
-  if (settings.status !== 0 || /^filter\./m.test(settings.stdout)) return false;
-  const changes = run('status', '--porcelain', '--ignored', '--ignore-submodules=none');
+  if (settings.status !== 0 || !settings.stdout.split('\n').every((line) => !line || ORDINARY.test(line))) return false;
+  // A project inside a project has settings of its own, which checking the outer one would run. Block it.
+  const index = run('ls-files', '--stage');
+  if (index.status !== 0 || /^160000 /m.test(index.stdout)) return false;
+  const changes = run('status', '--porcelain', '--ignored', '--ignore-submodules=all');
   const local = run('log', '--branches', '--not', '--remotes', '--oneline', '-1');
   const remotes = run('for-each-ref', '--count=1', 'refs/remotes');
   const stash = run('stash', 'list');
