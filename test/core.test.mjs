@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { scan, clean } from '../core.mjs';
+import { scan, clean, investigate } from '../core.mjs';
 
 const idle = () => ({ paths: [], cwds: [] });
 function home() {
@@ -245,4 +245,23 @@ test('breakdown stays right when listed things sit inside each other', () => {
   const s = scan({ home: h, ...big });
   const folder = s.items.find((i) => i.where === 'Documents');
   assert.equal(s.breakdown.yours + s.breakdown.careful, folder.bytes);
+});
+
+test('investigate measures the unexplained parts without touching them or following links', () => {
+  const { h, put, has } = home();
+  const apps = path.join(h, 'apps');
+  put('apps/Big.app/bin');
+  put('.traycer/clone');
+  put('mystery/data');
+  put('Library/Application Support/Tool/db');
+  put('Library/Logs/log');
+  put('Pictures/photo.jpg');
+  fs.symlinkSync(path.join(h, 'mystery'), path.join(h, 'shortcut'));
+  const areas = investigate({ home: h, apps, minBytes: 1000 });
+  const all = areas.flatMap((a) => a.entries.map((e) => e.where));
+  for (const where of [path.join(apps, 'Big.app'), '.traycer', 'mystery', 'Library/Application Support/Tool', 'Library/Logs']) assert.ok(all.includes(where), where);
+  assert.ok(!all.includes('Pictures'), 'already listed');
+  assert.ok(!all.includes('shortcut'), 'links are not followed');
+  assert.ok(areas.every((a) => a.entries.every((e) => e.bytes > 0)));
+  assert.ok(has('mystery/data'));
 });

@@ -14,6 +14,7 @@ Type `/storage-coach` in Claude Code. A page opens on your own computer with a d
 - **Plain explanations:** every item says what it is and what happens if you remove it.
 - **Chat:** ask "why is my Mac full?" and your assistant answers from the scan.
 - **Report:** measured free space before and after each clean.
+- **Investigate:** press a button and helper agents explain the part of the disk the scan does not clean. Read-only advice; it uses more of your AI plan.
 
 | Group | Examples | What happens |
 |---|---|---|
@@ -57,7 +58,7 @@ The first scan can take a few minutes.
 
 ## Privacy
 
-The page runs only on your computer, behind a secret link. There is no account and no tracking. Chat messages and questions go to your AI assistant, which can see the scanned folder names and sizes. Free space history stays in `~/.storage-coach/`.
+The page runs only on your computer, behind a secret link. There is no account and no tracking. Chat messages and questions go to your AI assistant, which can see the scanned folder names and sizes. If you press Investigate, its helper agents also look inside the listed folders. Free space history stays in `~/.storage-coach/`.
 
 ## Limits
 

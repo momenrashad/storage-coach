@@ -101,6 +101,8 @@
   h1{font-size:42px;line-height:1;letter-spacing:-.015em}
   h2{font-size:23px;line-height:1.15}
   .results h3{font-family:inherit}
+  .card h3{font-size:13px;margin:16px 0 4px;color:var(--mute)}
+  .found-row{display:flex;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
   .card{border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:18px;padding:20px}
   .list{padding:0}
   button{border-radius:99px;border-color:var(--ink);background:transparent;padding:7px 16px;min-height:36px}
@@ -272,6 +274,39 @@ function summary() {
       donut('What the scan found', GROUPS.map(([key, name]) => [key, name, b[key]]), gb(found), 'in total')));
 }
 
+const VERDICTS = { keep: ['safe', 'Keep'], check: ['careful', 'Check first'], removable: ['yours', 'Could remove'] };
+// Explains the part of the disk the scan cannot: sizes are measured here, words come from helper agents. View only.
+function rest() {
+  const data = state.investigation;
+  const card = el('div', { className: 'card' }, el('h2', { textContent: 'The rest of your disk' }),
+    el('p', { className: 'mute', textContent: gb(state.breakdown.other) + ' is system, apps and folders the scan does not clean. Helper agents can look and explain. They only read, and it uses more of your AI plan.' }));
+  if (!data || data.status === 'done') {
+    const go = el('button', { id: 'investigate', textContent: data ? 'Investigate again' : 'Investigate' });
+    go.onclick = async () => {
+      busy(go, true);
+      try { state = await api('/investigate', {}); render(); }
+      catch (e) { busy(go, false); dialog('Could not start', [e.message], [['Close']]); }
+    };
+    card.append(el('p', {}, go));
+  } else {
+    card.append(el('p', {}, dots(), ' Helpers are looking. This takes a few minutes.'));
+  }
+  for (const area of data ? data.areas : []) {
+    card.append(el('h3', { textContent: area.name }));
+    for (const entry of area.entries) {
+      const found = data.findings[entry.where];
+      const row = el('div', { className: 'found-row' },
+        el('div', { className: 'grow' }, el('b', { textContent: entry.where })), el('span', { className: 'size', textContent: gb(entry.bytes) }));
+      if (found) {
+        const [color, label] = VERDICTS[found.verdict];
+        row.firstChild.append(el('div', { textContent: found.what }), el('div', { className: 'mute' }, dot(color), label + '. ' + found.advice));
+      }
+      card.append(row);
+    }
+  }
+  return card;
+}
+
 function biggest() {
   const top = visible().slice(0, 5);
   if (!top.length) return '';
@@ -335,7 +370,7 @@ function trend() {
 function dashboard() {
   const { free, total } = state.disk;
   $('disk').textContent = free / total < 0.1 ? 'Running low: less than 10% of the disk is free.' : 'Here is what is using your disk.';
-  $('dash').replaceChildren(summary(), biggest());
+  $('dash').replaceChildren(summary(), biggest(), rest());
   $('after').replaceChildren(trend());
 }
 
@@ -579,10 +614,15 @@ $('rescan').onclick = async () => {
     setTimeout(() => document.body.classList.remove('intro'), 1000);
     render();
     renderChat();
-    let seen = JSON.stringify(state.threads);
+    let seen = JSON.stringify(state.threads), looked = JSON.stringify(state.investigation);
     setInterval(async () => {
       const next = await api('/state').catch(() => null);
       if (!next) return ($('disk').textContent = 'The assistant stopped the page. Ask it to open Storage Coach again.');
+      if (!working && JSON.stringify(next.investigation) !== looked && !(document.activeElement && document.activeElement.closest('.ask'))) {
+        looked = JSON.stringify(next.investigation);
+        state.investigation = next.investigation;
+        render();
+      }
       if (working || JSON.stringify(next.threads) === seen) return;
       state.threads = next.threads;
       renderChat();

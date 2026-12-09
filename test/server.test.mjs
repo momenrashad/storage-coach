@@ -6,15 +6,15 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { start, answer, reply } from '../server.mjs';
+import { start, answer, reply, findings } from '../server.mjs';
 
-async function boot(t) {
+async function boot(t, extra = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coach-s-')));
   fs.mkdirSync(path.join(home, '.npm/_cacache'), { recursive: true });
   fs.writeFileSync(path.join(home, '.npm/_cacache/a'), 'x'.repeat(5000));
   const session = path.join(home, 'session');
   const events = [];
-  const app = await start({ home, session, busy: () => ({ paths: [], cwds: [] }), emit: (e) => events.push(e) });
+  const app = await start({ home, session, busy: () => ({ paths: [], cwds: [] }), emit: (e) => events.push(e), apps: path.join(home, 'apps'), ...extra });
   t.after(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
   const get = (p) => fetch(`${base}${p}?t=${app.token}`);
@@ -150,4 +150,28 @@ test('pictures and fonts are served from a fixed list, with the token', async (t
   assert.equal((await get('/assets/serif.woff2')).headers.get('content-type'), 'font/woff2');
   assert.equal((await fetch(`${base}/assets/hero.webp`)).status, 403);
   for (const bad of ['/assets/..%2Fserver.mjs', '/assets/FONTS-LICENSE.txt', '/assets/nope.webp']) assert.equal((await get(bad)).status, 404, bad);
+});
+
+test('investigation: the page asks, helpers report, and only measured folders are accepted', async (t) => {
+  const { get, post, home, session, events } = await boot(t, { minBytes: 1000 });
+  fs.mkdirSync(path.join(home, 'mystery'));
+  fs.writeFileSync(path.join(home, 'mystery/data'), 'x'.repeat(5000));
+  assert.equal((await post('/investigate', {})).status, 200);
+  assert.deepEqual(events[0], { type: 'investigate', session });
+  const asked = JSON.parse(fs.readFileSync(path.join(session, 'investigation.json'), 'utf8'));
+  assert.equal(asked.status, 'working');
+  assert.ok(asked.areas.some((a) => a.entries.some((e) => e.where === 'mystery')));
+  await post('/investigate', {});
+  assert.equal(events.length, 1, 'a second press does not start a second run');
+
+  findings({ session, list: [
+    { where: 'mystery', what: 'Old test data.‮', advice: 'Check before removing.', verdict: 'check' },
+    { where: '../../etc', what: 'invented', advice: 'delete', verdict: 'removable' },
+  ] });
+  const done = (await (await get('/state')).json()).investigation;
+  assert.equal(done.status, 'done');
+  assert.deepEqual(Object.keys(done.findings), ['mystery']);
+  assert.equal(done.findings.mystery.what, 'Old test data. ');
+  assert.equal(done.findings.mystery.verdict, 'check');
+  assert.ok(fs.existsSync(path.join(home, 'mystery/data')));
 });

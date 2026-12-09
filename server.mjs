@@ -7,7 +7,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { scan, clean, busyNow } from './core.mjs';
+import { scan, clean, busyNow, investigate } from './core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The only files, besides the page itself, that the server will hand out.
@@ -34,6 +34,26 @@ export function reply({ session, text }) {
 // Folder names are chosen by whoever made the file: no hidden or line-breaking characters, and not too long.
 const plain = (s) => String(s).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').slice(0, 300);
 
+const investigationFile = (session) => path.join(session, 'investigation.json');
+const readInvestigation = (session) => { try { return JSON.parse(fs.readFileSync(investigationFile(session), 'utf8')); } catch { return null; } };
+const writeInvestigation = (session, data) => fs.writeFileSync(investigationFile(session), JSON.stringify(data), { mode: 0o600 });
+
+// What the helpers say is shown as advice only, and only for folders this program measured.
+export function findings({ session, list }) {
+  const current = readInvestigation(session);
+  if (!current || !Array.isArray(list)) throw new Error('no investigation to report on');
+  const known = new Set(current.areas.flatMap((a) => a.entries.map((e) => e.where)));
+  for (const f of list) {
+    if (!known.has(f?.where)) continue;
+    current.findings[f.where] = {
+      what: plain(f.what || ''),
+      advice: plain(f.advice || ''),
+      verdict: ['keep', 'check', 'removable'].includes(f.verdict) ? f.verdict : 'check',
+    };
+  }
+  writeInvestigation(session, { ...current, status: 'done' });
+}
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const gb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 1e6))} MB`);
 
@@ -49,7 +69,7 @@ function reportHtml(r) {
 <table>${rows}</table>`;
 }
 
-export async function start({ home = os.homedir(), session, port = 0, busy = busyNow, emit }) {
+export async function start({ home = os.homedir(), session, port = 0, busy = busyNow, emit, apps, minBytes }) {
   fs.mkdirSync(session, { recursive: true, mode: 0o700 });
   // The file lets the assistant stop and restart its watch without stopping the page.
   emit ||= (e) => {
@@ -83,7 +103,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
       const given = req.method === 'GET' ? url.searchParams.get('t') : req.headers['x-token'];
       if (req.headers.host !== own || given !== token) return send(403, { error: 'not allowed' });
       if (req.headers.origin && req.headers.origin !== `http://${own}`) return send(403, { error: 'not allowed' });
-      const state = () => ({ ...latest, threads: readThreads(session), hasReport: !!report, history });
+      const state = () => ({ ...latest, threads: readThreads(session), investigation: readInvestigation(session), hasReport: !!report, history });
 
       if (req.method === 'GET') {
         if (url.pathname === '/') return send(200, fs.readFileSync(path.join(here, 'page.html'), 'utf8').replaceAll('__TOKEN__', token), 'text/html');
@@ -103,6 +123,13 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
 
       if (url.pathname === '/rescan') {
         rescan();
+        return send(200, state());
+      }
+      if (url.pathname === '/investigate') {
+        if (readInvestigation(session)?.status !== 'working') {
+          writeInvestigation(session, { status: 'working', areas: investigate({ home, apps, minBytes }), findings: {} });
+          emit({ type: 'investigate', session });
+        }
         return send(200, state());
       }
       if (url.pathname === '/chat') {
@@ -166,11 +193,14 @@ async function main([command, ...args]) {
   } else if (command === 'answer') {
     answer({ session: flag('session'), id: flag('id'), text: fromFile() });
     console.log('ok');
+  } else if (command === 'findings') {
+    findings({ session: flag('session'), list: JSON.parse(fromFile()) });
+    console.log('ok');
   } else if (command === 'reply') {
     reply({ session: flag('session'), text: fromFile() });
     console.log('ok');
   } else {
-    console.log('usage: server.mjs serve [--open] | answer --session <dir> --id <id> --text-file <path> | reply --session <dir> --text-file <path>');
+    console.log('usage: server.mjs serve [--open] | answer --session <dir> --id <id> --text-file <path> | reply --session <dir> --text-file <path> | findings --session <dir> --text-file <json>');
   }
 }
 

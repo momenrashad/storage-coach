@@ -256,3 +256,24 @@ export function clean(ids, { home = os.homedir(), busy = busyNow, practice = fal
   });
   return { practice, freeBefore, freeAfter: disk(home).free, results, at: new Date().toISOString() };
 }
+
+// The parts of the disk the scan does not explain, measured here so helpers never have to do arithmetic. Read-only.
+export function investigate({ home = os.homedir(), apps = '/Applications', minBytes = 5e8 } = {}) {
+  const listed = new Set(candidates(home).map((c) => c.path));
+  const measure = (dir, keep = () => true) =>
+    list(dir)
+      .map((name) => ({ name, path: path.join(dir, name) }))
+      .filter((e) => keep(e.name) && !listed.has(e.path) && lstat(e.path) && !lstat(e.path).isSymbolicLink())
+      .map((e) => ({ where: within(e.path, home) && dir !== apps ? path.relative(home, e.path) : e.path, bytes: size(e.path) }))
+      .filter((e) => e.bytes >= minBytes);
+  const library = path.join(home, 'Library');
+  const areas = [
+    ['Apps', measure(apps)],
+    ['App data (Library)', [...measure(library, (n) => n !== 'Application Support'), ...measure(path.join(library, 'Application Support'))]],
+    ['Hidden tool folders', measure(home, (n) => n.startsWith('.') && n !== '.Trash')],
+    ['Other folders', measure(home, (n) => !n.startsWith('.') && n !== 'Library' && !PERSONAL.includes(n))],
+  ];
+  return areas
+    .map(([name, entries]) => ({ name, entries: entries.sort((a, b) => b.bytes - a.bytes).slice(0, 6) }))
+    .filter((a) => a.entries.length);
+}
