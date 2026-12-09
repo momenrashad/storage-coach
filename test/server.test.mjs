@@ -175,3 +175,9 @@ test('investigation: the page asks, helpers report, and only measured folders ar
   assert.equal(done.findings.mystery.verdict, 'check');
   assert.ok(fs.existsSync(path.join(home, 'mystery/data')));
 });
+
+test('the author link never passes the secret page address along', async (t) => {
+  const { get } = await boot(t);
+  const page = await (await get('/')).text();
+  assert.match(page, /<a href="https:\/\/www\.linkedin\.com\/in\/momenrashad" target="_blank" rel="noopener noreferrer">/);
+});

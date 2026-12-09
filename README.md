@@ -75,6 +75,10 @@ Knows a folder that is safe to remove? Open a pull request with the rule and a t
 node --test
 ```
 
+## Author
+
+[Momen Rashad on LinkedIn](https://www.linkedin.com/in/momenrashad)
+
 ## License
 
 [MIT](LICENSE)
