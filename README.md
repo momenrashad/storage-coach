@@ -14,7 +14,7 @@ Type `/storage-coach` in Claude Code. A page opens on your own computer with a d
 - **Plain explanations:** every item says what it is and what happens if you remove it.
 - **Chat:** ask "why is my Mac full?" and your assistant answers from the scan.
 - **Report and history:** measured free space before and after, what was removed, and a button to open the Trash.
-- **Investigate:** press a button and helper agents explain the part of the disk the scan does not clean. Read-only advice; it uses more of your AI plan. Afterwards you can unlock and tick some of what it explained: it goes to the Trash after you type DELETE. Things advised Keep, and git projects holding anything not uploaded, can still be ticked after unlocking but carry a warning.
+- **Investigate:** press a button and helper agents explain the part of the disk the scan does not clean. Read-only advice; it uses more of your AI plan. Afterwards you can unlock and tick some of what it explained: you approve each one, confirm in a macOS pop-up, and it goes to the Trash. Things advised Keep, and git projects holding anything not uploaded, can still be ticked after unlocking but carry a warning.
 
 | Group | Examples | What happens |
 |---|---|---|
