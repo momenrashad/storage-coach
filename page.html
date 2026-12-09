@@ -51,7 +51,8 @@
   .item.picked{background:color-mix(in srgb,var(--accent) 9%,transparent)}
   .item.found{outline:2px solid var(--accent);outline-offset:-2px}
   .item p{max-width:68ch}
-  .danger{border:1px solid var(--careful);border-radius:10px;padding:10px 12px;margin-top:12px;display:grid;gap:6px}
+  .danger{border:1px solid var(--careful);border-radius:10px;padding:10px 12px;margin-top:12px;display:grid;gap:4px}
+  #after .card+.card{margin-top:12px}
   .results h3{font-size:14px;margin:14px 0 2px} .results ul{margin:0;padding-left:18px} .results li{margin:2px 0}
   .row{display:flex;gap:10px;align-items:flex-start}
   input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
@@ -289,6 +290,19 @@ function foundItems() {
 const everything = () => [...state.items, ...foundItems()];
 
 const VERDICTS = { keep: ['safe', 'Keep'], check: ['careful', 'Check first'], removable: ['yours', 'Could remove'] };
+// What was removed before, newest first.
+function removedBefore() {
+  if (!state.removed || !state.removed.length) return '';
+  const open = el('button', { textContent: 'Open Trash' });
+  open.onclick = () => api('/open-trash', {});
+  return el('div', { className: 'card' }, el('h2', { textContent: 'Removed before' }),
+    el('p', { className: 'mute', textContent: 'Items moved to the Trash can be put back until you empty it. Deleted caches and project parts cannot.' }), el('p', {}, open),
+    ...state.removed.slice(0, 10).map((r) => el('div', { className: 'found-row' },
+      el('div', { className: 'grow' }, el('b', { textContent: r.title }),
+        el('div', { className: 'mute', textContent: r.where + ' · ' + (r.status === 'trashed' ? 'moved to Trash' : 'deleted') + ' · ' + new Date(r.at).toLocaleString() })),
+      el('span', { className: 'size', textContent: gb(r.bytes) }))));
+}
+
 // Explains the part of the disk the scan cannot: sizes are measured here, words come from helper agents. View only.
 function rest() {
   const data = state.investigation;
@@ -323,6 +337,7 @@ function rest() {
         if (open.has(entry.id))
           row.firstChild.append(el('p', { textContent: found.what }), el('p', { className: 'mute', textContent: found.advice }),
             el('p', { className: 'mute', textContent: entry.reason ? 'Cannot tick: ' + entry.reason : 'If you remove it: it moves to the Trash, so you can put it back.' }),
+            ...(entry.warning ? [el('p', {}, el('b', { textContent: 'Warning: ' }), entry.warning)] : []),
             ...askArea(entry.id, entry.where));
         const tick = el('input', { type: 'checkbox', checked: picked.has(entry.id), disabled: !entry.selectable || !unlocked });
         tick.setAttribute('aria-label', 'Select ' + entry.where);
@@ -399,7 +414,7 @@ function dashboard() {
   const { free, total } = state.disk;
   $('disk').textContent = free / total < 0.1 ? 'Running low: less than 10% of the disk is free.' : 'Here is what is using your disk.';
   $('dash').replaceChildren(summary(), biggest(), rest());
-  $('after').replaceChildren(trend());
+  $('after').replaceChildren(trend(), removedBefore());
 }
 
 // The messages about one thing, and a box to ask about it.
@@ -472,7 +487,7 @@ function render() {
       lock.setAttribute('aria-pressed', unlocked);
       lock.onclick = () => { setUnlocked(!unlocked); $('lock').focus(); };
       head.append(lock);
-      if (unlocked) head.firstChild.append(el('p', { textContent: 'Unlocked: ticked items move to the Trash after you type DELETE. Whole folders and photo libraries stay locked.' }));
+      if (unlocked) head.firstChild.append(el('p', { textContent: 'Unlocked: you approve each item, then macOS asks once more. Items go to the Trash. Whole standard folders stay locked.' }));
     }
     lists.append(head, el('div', { className: 'card list' }, ...items.map(itemCard)));
   }
@@ -548,47 +563,73 @@ async function confirmClean() {
   }
   working = false; busy($('go'), false); footer();
   if (!check) return;
-
   const going = check.results.filter((x) => x.status.startsWith('would'));
   if (!going.length) return dialog('Nothing can be removed right now', [results(check.results)], [['Close']]);
-  const chosen = going.map((x) => everything().find((i) => i.id === x.id)).filter(Boolean);
-  const mine = chosen.filter((i) => i.tier === 'yours');
-  const body = chosen.map((i) => el('p', {}, el('b', { textContent: i.title }), ' ' + gb(i.bytes), el('br'),
-    el('span', { className: 'mute', textContent: i.where + '. ' + i.impact })));
-  const left = check.results.filter((x) => !x.status.startsWith('would'));
-  if (left.length) body.push(results(left));
-  const ids = going.map((x) => x.id);
-  let word;
-  if (mine.length) {
-    word = el('input', { type: 'text', autocomplete: 'off', placeholder: 'DELETE' });
-    word.setAttribute('aria-label', 'Type DELETE to confirm');
-    body.push(el('div', { className: 'danger' },
-      el('p', {}, el('b', { textContent: mine.length + ' of these are your own files.' }), ' Type DELETE to confirm.'), word));
-  }
-  dialog('Remove ' + chosen.length + ' item(s), up to ' + gb(chosen.reduce((n, i) => n + i.bytes, 0)) + '?', body,
-    [['Cancel'], ['Yes, clean', () => run(ids, mine.length > 0), 'main']]);
-  if (word) {
-    const yes = $('box').querySelector('menu button.main');
-    yes.disabled = true;
-    word.oninput = () => (yes.disabled = word.value.trim() !== 'DELETE');
-  }
+  review(going, 0, [], false, check.results.filter((x) => !x.status.startsWith('would')));
 }
 
-async function run(ids, confirmYours) {
+// One card per item. Nothing is removed until every card is answered, so Stop always means nothing at all.
+// "Approve all" never answers for a risky item or one with a warning: those are always shown.
+function review(queue, index, approved, all, left) {
+  const delicate = (x) => x.risky || x.warning;
+  let i = index;
+  while (all && i < queue.length && !delicate(queue[i])) approved.push(queue[i++].id);
+  if (i >= queue.length) return summaryCard(queue, approved, left);
+  const x = queue[i];
+  const item = everything().find((e) => e.id === x.id);
+  const body = [el('p', {}, el('b', { textContent: x.title }), ' · ' + gb(x.bytes)), el('p', { className: 'mute', textContent: x.where }),
+    el('p', { textContent: item ? item.impact : '' })];
+  if (x.warning) body.push(el('div', { className: 'danger' }, el('b', { textContent: 'Read this first' }), el('span', { textContent: x.warning })));
+  const next = (yes, rest) => () => review(queue, i + 1, yes ? [...approved, x.id] : approved, rest, left);
+  const buttons = [['Stop', null], ['Skip', next(false, all)]];
+  if (!delicate(x) && queue.slice(i + 1).length) buttons.push(['Approve all remaining', next(true, true)]);
+  buttons.push(['Approve', next(true, all), 'main']);
+  dialog('Remove this? (' + (i + 1) + ' of ' + queue.length + ')', body, buttons);
+}
+
+function summaryCard(queue, approved, left) {
+  if (!approved.length) return dialog('Nothing was approved', ['Nothing was removed.'], [['Close']]);
+  const chosen = queue.filter((x) => approved.includes(x.id));
+  const body = [results(chosen)];
+  if (left.length) body.push(results(left));
+  if (chosen.some((x) => x.risky)) body.push(el('p', {}, el('b', { textContent: 'macOS will show one more pop-up for your own items. Nothing moves unless you click Move to Trash there.' })));
+  dialog('Remove ' + chosen.length + ' item(s), up to ' + gb(chosen.reduce((n, x) => n + x.bytes, 0)) + '?', body,
+    [['Cancel'], ['Yes, clean', () => run(approved), 'main']]);
+}
+
+async function run(ids) {
   working = true; busy($('go'), true);
-  $('picked').textContent = 'Cleaning…';
+  $('picked').textContent = 'Cleaning… answer the Mac pop-up if one appears.';
   try {
-    const r = await api('/clean', { ids, confirm: true, confirmYours });
+    const r = await api('/clean', { ids, confirm: true });
     const gained = Math.max(0, r.freeAfter - r.freeBefore);
     picked.clear();
     state = await api('/state');
     const lines = ['Free space went from ' + gb(r.freeBefore) + ' to ' + gb(r.freeAfter) + ' (measured).'];
-    if (r.results.some((x) => x.status === 'trashed')) lines.push('Items in the Trash free space only after you empty it.');
-    dialog(gained >= 1e6 ? 'Done: ' + gb(gained) + ' more free' : 'Finished', [...lines, results(r.results)], [['Close']]);
+    const buttons = [['Close']];
+    if (r.results.some((x) => x.status === 'trashed')) {
+      lines.push('Items in the Trash free space only after you empty it.');
+      buttons.push(['Open Trash', () => api('/open-trash', {})]);
+    }
+    const blocked = r.results.filter((x) => x.needsAdmin).map((x) => x.id);
+    if (blocked.length) buttons.push(['Use administrator password', () => asAdmin(blocked), 'main']);
+    dialog(gained >= 1e6 ? 'Done: ' + gb(gained) + ' more free' : 'Finished', [...lines, results(r.results)], buttons);
   } catch (e) {
     dialog('Something went wrong', [e.message], [['Close']]);
   }
   working = false; busy($('go'), false); render();
+}
+
+// macOS asks for the password in its own window. This page never sees it.
+async function asAdmin(ids) {
+  working = true; busy($('go'), true);
+  $('picked').textContent = 'Enter your password in the Mac pop-up…';
+  let ok = false;
+  try { ok = (await api('/admin', { ids, confirm: true })).ok; }
+  catch (e) { dialog('Something went wrong', [e.message], [['Close']]); }
+  working = false; busy($('go'), false); footer();
+  if (ok) run(ids);
+  else dialog('Nothing changed', ['The password pop-up was cancelled or did not work.'], [['Close']]);
 }
 
 // Minimal formatting: **bold** and "- " bullets, built as text nodes.

@@ -6,8 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
-import { scan, clean, busyNow, investigate, review } from './core.mjs';
+import { spawn, execFile } from 'node:child_process';
+import { scan, clean, busyNow, investigate, review, locate } from './core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The only files, besides the page itself, that the server will hand out.
@@ -33,6 +33,34 @@ export function reply({ session, text }) {
 
 // Folder names are chosen by whoever made the file: no hidden or line-breaking characters, and not too long.
 const plain = (s) => String(s).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').slice(0, 300);
+
+// Pop-ups drawn by macOS itself. Only a person at the Mac can answer them, and no password ever reaches this program.
+// Values are handed over as arguments, never written into the script, so a file name cannot become a command.
+export const SCRIPTS = {
+  confirm: String.raw`on run argv
+  try
+    set r to display dialog (item 1 of argv) with title "Storage Coach" buttons {"Cancel", "Move to Trash"} default button "Cancel" cancel button "Cancel" with icon caution giving up after 120
+    if gave up of r then return "no"
+    return "yes"
+  on error
+    return "no"
+  end try
+end run`,
+  // The administrator only hands ownership back to you; removing is still done without extra rights.
+  // Links are not followed, and files with a second name elsewhere (hard links) are left alone.
+  own: String.raw`on run argv
+  set me_id to item 1 of argv
+  set cmd to ""
+  repeat with i from 2 to count of argv
+    set cmd to cmd & "/usr/bin/find " & quoted form of (item i of argv) & " -xdev \\( -type d -o -links 1 \\) ! -user " & quoted form of me_id & " -exec /usr/sbin/chown -h " & quoted form of me_id & " {} + ; "
+  end repeat
+  do shell script cmd with prompt "Storage Coach needs your administrator password to take back files you approved for removal." with administrator privileges
+end run`,
+};
+const osascript = (script, args) =>
+  new Promise((done) => execFile('/usr/bin/osascript', ['-e', script, ...args], { encoding: 'utf8' }, (error, stdout) => done({ ok: !error, out: String(stdout).trim() })));
+const askMac = async (text) => (await osascript(SCRIPTS.confirm, [text])).out === 'yes';
+const adminMac = async (paths) => (await osascript(SCRIPTS.own, [String(process.getuid()), ...paths])).ok;
 
 const investigationFile = (session) => path.join(session, 'investigation.json');
 const readInvestigation = (session) => { try { return JSON.parse(fs.readFileSync(investigationFile(session), 'utf8')); } catch { return null; } };
@@ -69,7 +97,7 @@ function reportHtml(r) {
 <table>${rows}</table>`;
 }
 
-export async function start({ home = os.homedir(), session, port = 0, busy = busyNow, emit, apps, minBytes }) {
+export async function start({ home = os.homedir(), session, port = 0, busy = busyNow, emit, apps, minBytes, ask = askMac, admin = adminMac, openFolder = (dir) => spawn('open', [dir], { stdio: 'ignore' }) }) {
   fs.mkdirSync(session, { recursive: true, mode: 0o700 });
   // The file lets the assistant stop and restart its watch without stopping the page.
   emit ||= (e) => {
@@ -88,7 +116,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
       const key = `${f.verdict}\n${entry.where}`;
       if (!judged.has(key)) judged.set(key, review({ where: entry.where, verdict: f.verdict }, { home, apps }));
       const r = judged.get(key);
-      Object.assign(entry, { id: r.id, selectable: !r.reason, reason: r.reason });
+      Object.assign(entry, { id: r.id, selectable: !r.reason, reason: r.reason, warning: r.warning });
     }
     return data;
   };
@@ -109,6 +137,10 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
     fs.writeFileSync(historyFile, JSON.stringify(history));
   };
   rescan();
+  const removedFile = path.join(home, '.storage-coach', 'removed.json');
+  let removed = [];
+  try { removed = JSON.parse(fs.readFileSync(removedFile, 'utf8')); } catch { /* nothing removed yet */ }
+  let working = false; // one removal at a time, also while a Mac pop-up is open
 
   const server = http.createServer(async (req, res) => {
     const send = (code, body, type = 'application/json') => {
@@ -121,7 +153,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
       const given = req.method === 'GET' ? url.searchParams.get('t') : req.headers['x-token'];
       if (req.headers.host !== own || given !== token) return send(403, { error: 'not allowed' });
       if (req.headers.origin && req.headers.origin !== `http://${own}`) return send(403, { error: 'not allowed' });
-      const state = () => ({ ...latest, threads: readThreads(session), investigation: investigation(), hasReport: !!report, history });
+      const state = () => ({ ...latest, threads: readThreads(session), investigation: investigation(), hasReport: !!report, history, removed: removed.slice(0, 30) });
 
       if (req.method === 'GET') {
         if (url.pathname === '/') return send(200, fs.readFileSync(path.join(here, 'page.html'), 'utf8').replaceAll('__TOKEN__', token), 'text/html');
@@ -170,15 +202,41 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
         const practice = body.practice === true;
         if (!Array.isArray(body.ids) || !body.ids.length) return send(400, { error: 'pick at least one item' });
         if (!practice && body.confirm !== true) return send(400, { error: 'confirmation needed' });
-        const result = clean(body.ids.map(String), { home, busy, practice, allowYours: body.confirmYours === true, found: foundList(), apps });
-        if (!practice) {
+        const ids = body.ids.map(String);
+        const options = { home, busy, found: foundList(), apps };
+        if (practice) return send(200, clean(ids, { ...options, practice: true }));
+        if (working) return send(409, { error: 'Already working. Answer the Mac pop-up first.' });
+        working = true;
+        try {
+          // Anything that may be the only copy needs a click in a pop-up that macOS draws.
+          const risky = clean(ids, { ...options, practice: true }).results.filter((x) => x.risky && x.status.startsWith('would'));
+          const allowYours = risky.length > 0 && (await ask(
+            `Move ${risky.length} item(s) to the Trash?\n\n${risky.slice(0, 12).map((x) => `\u2022 ${plain(x.title)} (${plain(x.where)})`).join('\n')}${risky.length > 12 ? '\n\u2026' : ''}`));
+          const result = clean(ids, { ...options, allowYours });
+          const gone = result.results.filter((x) => ['removed', 'partly-removed', 'trashed'].includes(x.status));
+          if (gone.length) {
+            removed = [...gone.map((x) => ({ at: result.at, title: x.title, where: x.where, bytes: x.bytes, status: x.status })), ...removed].slice(0, 200);
+            fs.writeFileSync(removedFile, JSON.stringify(removed), { mode: 0o600 });
+          }
           report = reportHtml(result);
           fs.writeFileSync(path.join(session, 'report.html'), report);
           judged.clear();
           rescan();
           emit({ type: 'cleaned', freeBefore: result.freeBefore, freeAfter: result.freeAfter, session });
+          return send(200, result);
+        } finally {
+          working = false;
         }
-        return send(200, result);
+      }
+      if (url.pathname === '/admin') {
+        if (body.confirm !== true || !Array.isArray(body.ids)) return send(400, { error: 'confirmation needed' });
+        const paths = locate(body.ids.map(String), { home, found: foundList(), apps });
+        if (!paths.length) return send(400, { error: 'nothing to unlock' });
+        return send(200, { ok: await admin(paths) });
+      }
+      if (url.pathname === '/open-trash') {
+        openFolder(path.join(home, '.Trash'));
+        return send(200, { ok: true });
       }
       return send(404, { error: 'not found' });
     } catch (e) {

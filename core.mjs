@@ -19,7 +19,7 @@ const CACHES = [
 ];
 const PERSONAL = ['Pictures', 'Movies', 'Music', 'Documents', 'Downloads'];
 const MACHINES = ['.colima', 'Library/Application Support/Claude/vm_bundles'];
-// Apple libraries hold a whole collection in one place. Shown, never removed.
+// Apple libraries hold a whole collection in one place, so they carry their own warning.
 const LIBRARY = /\.(photoslibrary|aplibrary|migratedphotolibrary|musiclibrary|tvlibrary)$|^(Music\/Music|Movies\/TV|Pictures\/Photo Booth Library)$/i;
 const INSTALLER = /\.(dmg|pkg|iso)$/i;
 const NAMES = { '.colima': 'Docker virtual computer (Colima)', 'Library/Application Support/Claude/vm_bundles': 'Claude app virtual computer' };
@@ -45,6 +45,10 @@ const TEXT = {
   file: {
     explain: 'Something of yours. It may exist nowhere else.',
     impact: 'Moves to the Trash, so you can put it back. If iCloud syncs this folder, it also leaves your other devices. Space returns only after you empty the Trash.',
+  },
+  library: {
+    explain: 'A whole photo or music library kept by an Apple app.',
+    impact: 'Moves to the Trash with everything inside it. Space returns only after you empty the Trash.',
   },
   vm: {
     explain: 'A second computer inside your Mac. It can hold databases and files that exist nowhere else.',
@@ -151,7 +155,7 @@ function candidates(home) {
     for (const name of list(path.join(home, rel))) {
       const inside = `${rel}/${name}`;
       if (name.startsWith('.') || (INSTALLER.test(name) && (rel === 'Downloads')) || PROJECT_ROOTS.includes(inside)) continue;
-      add(LIBRARY.test(inside) ? 'folder' : 'file', inside, name);
+      add(LIBRARY.test(inside) ? 'library' : 'file', inside, name);
     }
   }
   for (const rel of MACHINES) add('vm', rel, NAMES[rel]);
@@ -160,7 +164,9 @@ function candidates(home) {
 
 const idOf = (p) => crypto.createHash('sha256').update(p).digest('hex').slice(0, 12);
 
-const TIER = { installer: 'safe', safe: 'safe', careful: 'careful', folder: 'yours', file: 'yours', vm: 'yours' };
+const TIER = { installer: 'safe', safe: 'safe', careful: 'careful', folder: 'yours', file: 'yours', vm: 'yours', library: 'yours' };
+// Kinds that may hold the only copy of something: they go to the Trash and need a person's yes.
+const RISKY = new Set(['file', 'vm', 'library', 'found']);
 
 // Single items inside personal folders are only worth listing when they are large.
 export function scan({ home = os.homedir(), bigBytes = 1e8 } = {}) {
@@ -208,10 +214,10 @@ function toTrash(home, p) {
 const rm = (p) => fs.rmSync(p, { recursive: true, force: true });
 
 function cleanOne(home, item, busy, practice, allowYours) {
-  if (item.kind === 'folder') return { status: 'skipped', note: 'This folder or library is never removed.' };
+  if (item.kind === 'folder') return { status: 'skipped', note: 'A whole standard folder is never removed.' };
   if (item.kind === 'found' && item.reason) return { status: 'skipped', note: item.reason };
-  const mine = item.kind === 'file' || item.kind === 'vm' || item.kind === 'found';
-  if (mine && !practice && !allowYours) return { status: 'skipped', note: 'Your own files need the extra confirmation.' };
+  const mine = RISKY.has(item.kind);
+  if (mine && !practice && !allowYours) return { status: 'skipped', note: 'Not approved by you.' };
   if (!busy) return { status: 'skipped', note: 'Could not check what is in use, so nothing was removed.' };
   const p = item.path;
 
@@ -237,27 +243,53 @@ function cleanOne(home, item, busy, practice, allowYours) {
   return { status: practice ? 'would-remove' : 'removed', note: '' };
 }
 
-export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false, allowYours = false, found = [], apps = '/Applications' } = {}) {
-  // Re-derive the list now: an id from an old page can only match something that still qualifies.
+// Everything an id may refer to, derived again now: an id from an old page can only match what still qualifies.
+function knownItems({ home, found, apps }) {
   const known = new Map(candidates(home).map((c) => [idOf(c.path), c]));
-  // Investigated folders and apps are judged again now, by the same rules the page was shown.
   for (const entry of found) {
     const r = review(entry, { home, apps });
-    if (r.path && !known.has(r.id)) known.set(r.id, { kind: 'found', path: r.path, title: path.basename(r.path), where: entry.where, reason: r.reason });
+    if (r.path && !known.has(r.id)) known.set(r.id, { kind: 'found', path: r.path, title: path.basename(r.path), where: entry.where, reason: r.reason, warning: r.warning });
   }
+  return known;
+}
+
+// Paths behind the ids, only for things that may be removed at all.
+export function locate(ids, { home = os.homedir(), found = [], apps = '/Applications' } = {}) {
+  const known = knownItems({ home, found, apps });
+  return ids.map((id) => known.get(id)).filter((item) => item && item.kind !== 'folder' && !item.reason).map((item) => item.path);
+}
+
+// Does any part belong to someone else? Then the administrator can hand it back to you.
+function ownedByOthers(p, uid) {
+  const st = lstat(p);
+  if (!st) return false;
+  return st.uid !== uid || (st.isDirectory() && list(p).some((name) => ownedByOthers(path.join(p, name), uid)));
+}
+
+function warningFor(item) {
+  if (item.warning) return item.warning;
+  if (item.kind === 'library') return 'This is a whole photo or music library.';
+  if (item.kind === 'file' && !repositories(item.path).every(savedAndUploaded)) return UNSAVED;
+  return null;
+}
+
+export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false, allowYours = false, found = [], apps = '/Applications', uid = process.getuid?.() } = {}) {
+  const known = knownItems({ home, found, apps });
   const freeBefore = disk(home).free;
   const held = busy();
   const results = ids.map((id) => {
     const item = known.get(id);
     if (!item) return { id, title: 'Unknown item', status: 'skipped', note: 'No longer there. Scan again.', bytes: 0 };
-    const bytes = size(item.path);
+    const about = { id, title: item.title, where: item.where, bytes: size(item.path), risky: RISKY.has(item.kind), warning: practice ? warningFor(item) : null };
     try {
-      return { id, title: item.title, where: item.where, bytes, ...cleanOne(home, item, held, practice, allowYours) };
+      return { ...about, ...cleanOne(home, item, held, practice, allowYours) };
     } catch (e) {
-      const note = ['EACCES', 'EPERM'].includes(e.code)
-        ? 'Your Mac refused permission, so some or all of it was left in place.'
+      const refused = ['EACCES', 'EPERM'].includes(e.code);
+      const needsAdmin = refused && ownedByOthers(item.path, uid);
+      const note = needsAdmin ? 'Some files belong to the administrator.'
+        : refused ? 'Your Mac refused permission, so some or all of it was left in place.'
         : `Something went wrong, so some or all of it was left in place (${e.code || e.message}).`;
-      return { id, title: item.title, where: item.where, bytes, status: 'failed', note };
+      return { ...about, status: 'failed', note, needsAdmin };
     }
   });
   return { practice, freeBefore, freeAfter: disk(home).free, results, at: new Date().toISOString() };
@@ -284,11 +316,23 @@ export function investigate({ home = os.homedir(), apps = '/Applications', minBy
     .filter((a) => a.entries.length);
 }
 
-// Whole folders that investigation may explain but never remove, whatever a helper says.
-const PROTECTED = new Set(['Desktop', ...PERSONAL, 'Library', 'Public', '.Trash', '.ssh', '.gnupg', '.aws', '.config', '.local', '.claude', '.codex', '.storage-coach',
-  'Library/Containers', 'Library/Group Containers', 'Library/Keychains', 'Library/Mail', 'Library/Messages', 'Library/Mobile Documents', 'Library/CloudStorage',
-  'Library/Preferences', 'Library/Application Support', 'Library/Application Support/Claude', 'Library/Application Support/AddressBook']);
-const UNSAVED = 'Holds work that is not saved or uploaded.';
+// Never removable, whatever anyone says: the shape of your home folder, passwords and security keys, and cloud-synced storage.
+const NEVER = new Set(['Desktop', ...PERSONAL, 'Public', 'Applications', 'Library', '.Trash', '.ssh', '.gnupg', '.aws', '.config', '.storage-coach',
+  'Library/Application Support', 'Library/Keychains', 'Library/Mobile Documents', 'Library/CloudStorage'].map((p) => p.toLowerCase()));
+// Removable after unlocking, but the person is told what they would lose.
+const CAUTION = {
+  'library/containers': 'Holds data for many apps. They may lose settings or stop opening.',
+  'library/group containers': 'Holds data shared by apps such as Office. They may lose settings or mail.',
+  'library/mail': 'Holds your mail.',
+  'library/messages': 'Holds your messages.',
+  'library/preferences': 'Holds the settings of your apps.',
+  'library/application support/addressbook': 'Holds your contacts.',
+  'library/application support/claude': 'Holds the Claude app data and sign-in.',
+  '.claude': 'Holds your assistant settings, skills and history, including this tool.',
+  '.codex': 'Holds your assistant settings and history.',
+  '.local': 'Holds tools that other programs rely on.',
+};
+const UNSAVED = 'Holds work that is not saved or uploaded. It could be the only copy.';
 // Left out of uploads, but rebuilt by tools. Anything else left out exists only on this computer.
 const REBUILT = /(^|\/)(node_modules|\.venv|\.next|__pycache__|\.pytest_cache|\.ruff_cache|\.DS_Store)\/?$|\.pyc$/;
 
@@ -321,16 +365,19 @@ function savedAndUploaded(repo) {
   return [changes, local, remotes, stash].every((r) => r.status === 0) && !changes.stdout.split('\n').some((line) => line && !(line.startsWith('!! ') && REBUILT.test(line.slice(3).replace(/"/g, '')))) && !local.stdout.trim() && !!remotes.stdout.trim() && !stash.stdout.trim();
 }
 
-// May this investigated entry be moved to the Trash? reason is null when it may.
+// May this investigated entry be moved to the Trash? reason: never. warning: only after you have read it.
 export function review({ where, verdict }, { home = os.homedir(), apps = '/Applications' } = {}) {
   const text = String(where);
   const isApp = path.isAbsolute(text) && path.dirname(text) === apps && text.endsWith('.app');
   const p = isApp ? text : path.join(home, text);
   const shaped = isApp || (!path.isAbsolute(text) && /^(?!\.\.?$)[^/]+$|^Library\/(Application Support\/)?(?!\.\.?$)[^/]+$/.test(text));
   const real = isApp ? lstat(p)?.isDirectory() : shaped && safePath(home, p);
-  if (!shaped || !real) return { id: idOf(p), path: null, reason: 'Not something this tool can remove.' };
-  const reason = !isApp && PROTECTED.has(text) ? 'Protected: this tool never removes it.'
-    : verdict === 'keep' ? 'Helpers advise keeping it.'
-    : repositories(p).every(savedAndUploaded) ? null : UNSAVED;
-  return { id: idOf(p), path: p, reason };
+  if (!shaped || !real) return { id: idOf(p), path: null, reason: 'Not something this tool can remove.', warning: null };
+  if (!isApp && NEVER.has(text.toLowerCase())) return { id: idOf(p), path: p, reason: 'Never removed: part of your Mac, or passwords and keys.', warning: null };
+  const warnings = [
+    !isApp && CAUTION[text.toLowerCase()],
+    verdict === 'keep' && 'Helpers advise keeping this.',
+    !repositories(p).every(savedAndUploaded) && UNSAVED,
+  ].filter(Boolean);
+  return { id: idOf(p), path: p, reason: null, warning: warnings.join(' ') || null };
 }

@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { start, answer, reply, findings } from '../server.mjs';
+import { start, answer, reply, findings, SCRIPTS } from '../server.mjs';
 
 async function boot(t, extra = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coach-s-')));
@@ -14,13 +14,14 @@ async function boot(t, extra = {}) {
   fs.writeFileSync(path.join(home, '.npm/_cacache/a'), 'x'.repeat(5000));
   const session = path.join(home, 'session');
   const events = [];
-  const app = await start({ home, session, busy: () => ({ paths: [], cwds: [] }), emit: (e) => events.push(e), apps: path.join(home, 'apps'), ...extra });
+  const human = { yes: true, asked: [] };
+  const app = await start({ home, session, busy: () => ({ paths: [], cwds: [] }), emit: (e) => events.push(e), apps: path.join(home, 'apps'), ask: async (text) => { human.asked.push(text); return human.yes; }, ...extra });
   t.after(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
   const get = (p) => fetch(`${base}${p}?t=${app.token}`);
   const post = (p, body, headers = {}) =>
     fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': app.token, ...headers }, body: JSON.stringify(body) });
-  return { app, base, get, post, home, session, events };
+  return { app, base, get, post, home, session, events, human };
 }
 const exists = (home) => fs.existsSync(path.join(home, '.npm/_cacache/a'));
 
@@ -126,17 +127,21 @@ test('odd characters in folder names are stripped before the assistant sees them
   assert.doesNotMatch(events[0].where, /[\p{Cc}\p{Cf}]/u);
 });
 
-test('removing your own files needs the second confirmation', async (t) => {
-  const { post, home } = await boot(t);
+test('removing your own files needs a yes in the Mac pop-up', async (t) => {
+  const { post, home, human } = await boot(t);
   fs.mkdirSync(path.join(home, '.colima'));
   fs.writeFileSync(path.join(home, '.colima/disk'), 'x');
   const state = await (await post('/rescan', {})).json();
   const id = state.items.find((i) => i.where === '.colima').id;
-  const first = await (await post('/clean', { ids: [id], confirm: true })).json();
+  human.yes = false;
+  const first = await (await post('/clean', { ids: [id], confirm: true, confirmYours: true })).json();
   assert.equal(first.results[0].status, 'skipped');
   assert.ok(fs.existsSync(path.join(home, '.colima/disk')));
-  const second = await (await post('/clean', { ids: [id], confirm: true, confirmYours: true })).json();
+  human.yes = true;
+  const second = await (await post('/clean', { ids: [id], confirm: true })).json();
   assert.equal(second.results[0].status, 'trashed');
+  assert.equal(human.asked.length, 2);
+  assert.match(human.asked[0], /Colima/);
 });
 
 test('pictures and fonts are served from a fixed list, with the token', async (t) => {
@@ -182,17 +187,19 @@ test('the author link never passes the secret page address along', async (t) => 
   assert.match(page, /<a href="https:\/\/www\.linkedin\.com\/in\/momenrashad" target="_blank" rel="noopener noreferrer">/);
 });
 
-test('investigated folders can be ticked after helpers report, with the second confirmation', async (t) => {
-  const { get, post, home, session } = await boot(t, { minBytes: 1000 });
+test('investigated folders can be ticked after helpers report, with the Mac pop-up', async (t) => {
+  const { get, post, home, session, human } = await boot(t, { minBytes: 1000 });
   fs.mkdirSync(path.join(home, 'old-tool'));
   fs.writeFileSync(path.join(home, 'old-tool/data'), 'x'.repeat(5000));
   await post('/investigate', {});
   findings({ session, list: [{ where: 'old-tool', what: 'Old.', advice: 'Check.', verdict: 'check' }] });
   const entry = (await (await get('/state')).json()).investigation.areas.flatMap((a) => a.entries).find((e) => e.where === 'old-tool');
   assert.equal(entry.selectable, true);
+  human.yes = false;
   const no = await (await post('/clean', { ids: [entry.id], confirm: true })).json();
   assert.equal(no.results[0].status, 'skipped');
-  const yes = await (await post('/clean', { ids: [entry.id], confirm: true, confirmYours: true })).json();
+  human.yes = true;
+  const yes = await (await post('/clean', { ids: [entry.id], confirm: true })).json();
   assert.equal(yes.results[0].status, 'trashed');
   const after = (await (await get('/state')).json()).investigation.areas.flatMap((a) => a.entries).find((e) => e.where === 'old-tool');
   assert.equal(after.selectable, false);
@@ -210,4 +217,28 @@ test('you can ask about an investigated folder too', async (t) => {
   assert.deepEqual([events.at(-1).type, events.at(-1).where], ['question', 'Desktop']);
   answer({ session, id: entry.id, text: 'Your projects.' });
   assert.equal((await (await get('/state')).json()).threads[entry.id].length, 2);
+});
+
+test('safe items need no pop-up; removals are remembered; admin and Trash go through the server', async (t) => {
+  const asked = [];
+  const { get, post, home, human } = await boot(t, { admin: async (paths) => (asked.push(paths), true), openFolder: (dir) => asked.push(dir) });
+  const id = (await (await get('/state')).json()).items[0].id;
+  assert.equal((await post('/admin', { ids: [id] })).status, 400, 'needs confirm');
+  assert.equal((await post('/admin', { ids: ['0'.repeat(12)], confirm: true })).status, 400, 'unknown item');
+  assert.equal((await post('/admin', { ids: [id], confirm: true })).status, 200);
+  assert.deepEqual(asked[0], [path.join(home, '.npm/_cacache')]);
+  await post('/clean', { ids: [id], confirm: true });
+  assert.equal(human.asked.length, 0);
+  const state = await (await get('/state')).json();
+  assert.equal(state.removed[0].where, '.npm/_cacache');
+  await post('/open-trash', {});
+  assert.equal(asked.at(-1), path.join(home, '.Trash'));
+});
+
+test('the Mac pop-up scripts are valid', { skip: process.platform !== 'darwin' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-as-'));
+  for (const [name, script] of Object.entries(SCRIPTS)) {
+    const r = spawnSync('osacompile', ['-o', path.join(dir, `${name}.scpt`), '-e', script], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+  }
 });

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { scan, clean, investigate, review } from '../core.mjs';
+import { scan, clean, investigate, review, locate } from '../core.mjs';
 
 const idle = () => ({ paths: [], cwds: [] });
 function home() {
@@ -214,19 +214,6 @@ test('large things inside personal folders can go to the Trash, only with the ex
   assert.ok(has('.Trash/holiday.mov'));
 });
 
-test('photo and music libraries are never removable', () => {
-  const { h, put, has } = home();
-  put('Pictures/Photos Library.photoslibrary/database');
-  put('Music/Music/Media/song');
-  const s = scan({ home: h, ...big });
-  for (const where of ['Pictures/Photos Library.photoslibrary', 'Music/Music']) {
-    const item = s.items.find((i) => i.where === where);
-    assert.equal(item.removable, false, where);
-    assert.equal(clean([item.id], { home: h, busy: idle, allowYours: true }).results[0].status, 'skipped');
-  }
-  assert.ok(has('Pictures/Photos Library.photoslibrary/database'));
-});
-
 test('a virtual computer goes to the Trash where it can be seen', () => {
   const { h, put, has } = home();
   put('.colima/disk');
@@ -283,38 +270,22 @@ test('an investigated folder goes to the Trash only with the extra yes', () => {
   assert.ok(has('.Trash/old-tool/data'));
 });
 
-test('protected places and anything advised to keep can never be removed', () => {
-  const { h, put, has } = home();
-  const protectedOnes = ['Desktop', '.claude', '.ssh', 'Library/Containers', 'Library/Application Support/Claude'];
-  for (const where of protectedOnes) {
-    put(`${where}/x`);
-    assert.ok(check(h, where).reason, where);
-    assert.equal(wipe(h, where).status, 'skipped', where);
-    assert.ok(has(`${where}/x`), where);
-  }
-  put('tool/x');
-  assert.ok(check(h, 'tool', 'keep').reason);
-  assert.equal(wipe(h, 'tool', { verdict: 'keep' }).status, 'skipped');
-  put('deep/er/x');
-  for (const where of ['deep/er', '..', '/etc', 'Library']) assert.ok(check(h, where).reason, where);
-});
-
-test('work that is not saved and uploaded blocks removal', () => {
+test('work that is not saved and uploaded is warned about', () => {
   const { h, put } = home();
   put('proj/inner/a.txt', 'a');
   const repo = path.join(h, 'proj/inner');
   git(repo, 'init', '-q', '-b', 'main');
-  assert.match(check(h, 'proj').reason, /not saved or uploaded/, 'nothing committed');
+  assert.match(check(h, 'proj').warning, /not saved or uploaded/, 'nothing committed');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'one');
-  assert.match(check(h, 'proj').reason, /not saved or uploaded/, 'never uploaded');
+  assert.match(check(h, 'proj').warning, /not saved or uploaded/, 'never uploaded');
   const remote = path.join(h, 'remote.git');
   git(h, 'init', '-q', '--bare', remote);
   git(repo, 'remote', 'add', 'origin', remote);
   git(repo, 'push', '-q', 'origin', 'main');
-  assert.equal(check(h, 'proj').reason, null, 'saved and uploaded');
+  assert.equal(check(h, 'proj').warning, null, 'saved and uploaded');
   fs.writeFileSync(path.join(repo, 'a.txt'), 'changed');
-  assert.match(check(h, 'proj').reason, /not saved or uploaded/, 'edited');
+  assert.match(check(h, 'proj').warning, /not saved or uploaded/, 'edited');
 });
 
 test('a project whose settings run programs during checks is blocked without running them', () => {
@@ -324,7 +295,7 @@ test('a project whose settings run programs during checks is blocked without run
   git(repo, 'init', '-q');
   git(repo, 'config', 'filter.evil.clean', `touch ${h}/ran; cat`);
   put('proj/.gitattributes', '* filter=evil');
-  assert.ok(check(h, 'proj').reason);
+  assert.ok(check(h, 'proj').warning);
   assert.ok(!has('ran'));
 });
 
@@ -339,7 +310,7 @@ test('an app can be moved to the Trash, but only from the apps folder', () => {
   assert.ok(has('.Trash/Old.app/bin'));
 });
 
-test('files left out of uploads also block removal, but rebuildable ones do not', () => {
+test('files left out of uploads are warned about too, but not rebuildable ones', () => {
   const { h, put } = home();
   put('proj/a.txt', 'a');
   put('proj/.gitignore', 'data/\nnode_modules/\n.DS_Store\n');
@@ -353,9 +324,9 @@ test('files left out of uploads also block removal, but rebuildable ones do not'
   git(repo, 'push', '-q', 'origin', 'main');
   put('proj/node_modules/m.js');
   put('proj/.DS_Store');
-  assert.equal(check(h, 'proj').reason, null);
+  assert.equal(check(h, 'proj').warning, null);
   put('proj/data/readings.csv');
-  assert.match(check(h, 'proj').reason, /not saved or uploaded/);
+  assert.match(check(h, 'proj').warning, /not saved or uploaded/);
 });
 
 test('a project with any unusual git setting or a nested project link is blocked without running it', () => {
@@ -370,15 +341,69 @@ test('a project with any unusual git setting or a nested project link is blocked
     git(repo, 'commit', '-qm', 'one');
     git(repo, 'remote', 'add', 'origin', remote);
     git(repo, 'push', '-q', 'origin', 'main');
-    assert.equal(check(h, 'proj').reason, null);
+    assert.equal(check(h, 'proj').warning, null);
     git(repo, 'config', key, value);
-    assert.ok(check(h, 'proj').reason, key);
+    assert.ok(check(h, 'proj').warning, key);
   }
   const { h, put, has } = home();
   put('proj/a.txt', 'a');
   const repo = path.join(h, 'proj');
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},inner`);
-  assert.ok(check(h, 'proj').reason);
+  assert.ok(check(h, 'proj').warning);
   assert.ok(!has('ran'));
+});
+
+test('whole standard folders, passwords and keys can never be removed', () => {
+  const { h, put, has } = home();
+  for (const where of ['Desktop', 'Documents', 'Library', '.ssh', '.gnupg', '.aws', '.config', 'Library/Keychains', 'Library/Mobile Documents', 'library', 'Library/Application Support']) {
+    put(`${where}/x`);
+    assert.ok(check(h, where).reason, where);
+    assert.equal(wipe(h, where).status, 'skipped', where);
+    assert.ok(has(`${where}/x`), where);
+  }
+  put('deep/er/x');
+  for (const where of ['deep/er', '..', '/etc', '.']) assert.ok(check(h, where).reason, where);
+});
+
+test('sensitive or keep-advised folders can be removed, but carry a warning and the extra yes', () => {
+  const { h, put, has } = home();
+  for (const where of ['Library/Containers', '.claude', 'tool']) {
+    put(`${where}/x`);
+    const verdict = where === 'tool' ? 'keep' : 'check';
+    const r = check(h, where, verdict);
+    assert.equal(r.reason, null, where);
+    assert.ok(r.warning, where);
+    assert.equal(wipe(h, where, { verdict, allowYours: false }).status, 'skipped');
+    assert.ok(has(`${where}/x`));
+    assert.equal(wipe(h, where, { verdict }).status, 'trashed', where);
+  }
+});
+
+test('a photo library can be removed only with the extra yes, and is marked risky with a warning', () => {
+  const { h, put, has } = home();
+  put('Pictures/Photos Library.photoslibrary/database');
+  const item = scan({ home: h }).items.find((i) => i.where === 'Pictures/Photos Library.photoslibrary');
+  assert.equal(item.removable, true);
+  const look = clean([item.id], { home: h, busy: idle, practice: true }).results[0];
+  assert.equal(look.risky, true);
+  assert.match(look.warning, /whole .*library/);
+  assert.equal(clean([item.id], { home: h, busy: idle }).results[0].status, 'skipped');
+  assert.ok(has('Pictures/Photos Library.photoslibrary/database'));
+  assert.equal(clean([item.id], { home: h, busy: idle, allowYours: true }).results[0].status, 'trashed');
+});
+
+test('a refusal caused by another owner asks for the administrator; others do not', () => {
+  const { h, put } = home();
+  put('.npm/_cacache/locked/a');
+  const locked = path.join(h, '.npm/_cacache/locked');
+  const id = byTitle(scan({ home: h }), '.npm/_cacache').id;
+  fs.chmodSync(locked, 0o500);
+  const mine = clean([id], { home: h, busy: idle }).results[0];
+  const theirs = clean([id], { home: h, busy: idle, uid: 99999 }).results[0];
+  const paths = locate([id, 'nope'], { home: h });
+  fs.chmodSync(locked, 0o700);
+  assert.ok(!mine.needsAdmin);
+  assert.equal(theirs.needsAdmin, true);
+  assert.deepEqual(paths, [path.join(h, '.npm/_cacache')]);
 });
