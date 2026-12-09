@@ -101,6 +101,7 @@
   h1{font-size:42px;line-height:1;letter-spacing:-.015em}
   h2{font-size:23px;line-height:1.15}
   .results h3{font-family:inherit}
+  .results button.link{margin-left:4px}
   .credit{text-align:center;margin-top:32px} .credit a{color:var(--ink);text-underline-offset:3px}
   .card h3{font-size:13px;margin:16px 0 4px;color:var(--mute)}
   .found-row{display:flex;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
@@ -505,13 +506,30 @@ const OUTCOMES = [
   [['failed'], 'Could not remove'],
   [['skipped'], 'Left alone'],
 ];
+// Sends the problem to the chat, so the person does not have to describe it. File names are stripped of hidden characters.
+function askAgent(result) {
+  const clear = (s) => String(s || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 300);
+  const button = el('button', { type: 'button', className: 'link', textContent: 'Ask agent' });
+  button.setAttribute('aria-label', 'Ask agent about ' + result.title);
+  button.onclick = () => {
+    $('box').close();
+    showChat(true);
+    send('I could not remove "' + clear(result.title) + '" (' + clear(result.where) + '). It said: ' + clear(result.note) + ' Why, and what should I do?');
+  };
+  return button;
+}
+
 function results(list) {
   const box = el('div', { className: 'results' });
   for (const [statuses, name] of OUTCOMES) {
     const group = list.filter((x) => statuses.includes(x.status));
     if (!group.length) continue;
     box.append(el('h3', { textContent: name + ' (' + group.length + ')' }),
-      el('ul', {}, ...group.map((x) => el('li', {}, x.title, el('span', { className: 'mute', textContent: x.note ? ': ' + x.note : '' })))));
+      el('ul', {}, ...group.map((x) => {
+        const row = el('li', {}, x.title, el('span', { className: 'mute', textContent: x.note ? ': ' + x.note : '' }));
+        if (x.status === 'failed' || x.status === 'skipped') row.append(' ', askAgent(x));
+        return row;
+      })));
   }
   return box;
 }
