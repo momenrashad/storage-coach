@@ -289,6 +289,8 @@ const PROTECTED = new Set(['Desktop', ...PERSONAL, 'Library', 'Public', '.Trash'
   'Library/Containers', 'Library/Group Containers', 'Library/Keychains', 'Library/Mail', 'Library/Messages', 'Library/Mobile Documents', 'Library/CloudStorage',
   'Library/Preferences', 'Library/Application Support', 'Library/Application Support/Claude', 'Library/Application Support/AddressBook']);
 const UNSAVED = 'Holds work that is not saved or uploaded.';
+// Left out of uploads, but rebuilt by tools. Anything else left out exists only on this computer.
+const REBUILT = /(^|\/)(node_modules|\.venv|\.next|__pycache__|\.pytest_cache|\.ruff_cache|\.DS_Store)\/?$|\.pyc$/;
 
 function repositories(dir, depth = 0, out = []) {
   if (lstat(path.join(dir, '.git'))) out.push(dir);
@@ -306,11 +308,11 @@ function savedAndUploaded(repo) {
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const settings = run('config', '--local', '--includes', '--list'); // reading settings runs nothing
   if (settings.status !== 0 || /^filter\./m.test(settings.stdout)) return false;
-  const changes = run('status', '--porcelain', '--ignore-submodules=none');
+  const changes = run('status', '--porcelain', '--ignored', '--ignore-submodules=none');
   const local = run('log', '--branches', '--not', '--remotes', '--oneline', '-1');
   const remotes = run('for-each-ref', '--count=1', 'refs/remotes');
   const stash = run('stash', 'list');
-  return [changes, local, remotes, stash].every((r) => r.status === 0) && !changes.stdout.trim() && !local.stdout.trim() && !!remotes.stdout.trim() && !stash.stdout.trim();
+  return [changes, local, remotes, stash].every((r) => r.status === 0) && !changes.stdout.split('\n').some((line) => line && !(line.startsWith('!! ') && REBUILT.test(line.slice(3).replace(/"/g, '')))) && !local.stdout.trim() && !!remotes.stdout.trim() && !stash.stdout.trim();
 }
 
 // May this investigated entry be moved to the Trash? reason is null when it may.

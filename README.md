@@ -14,7 +14,7 @@ Type `/storage-coach` in Claude Code. A page opens on your own computer with a d
 - **Plain explanations:** every item says what it is and what happens if you remove it.
 - **Chat:** ask "why is my Mac full?" and your assistant answers from the scan.
 - **Report:** measured free space before and after each clean.
-- **Investigate:** press a button and helper agents explain the part of the disk the scan does not clean. Read-only advice; it uses more of your AI plan. Afterwards you can unlock and tick some of what it explained: it goes to the Trash after you type DELETE. Anything advised Keep, protected places, and folders with unsaved or un-uploaded git work cannot be ticked.
+- **Investigate:** press a button and helper agents explain the part of the disk the scan does not clean. Read-only advice; it uses more of your AI plan. Afterwards you can unlock and tick some of what it explained: it goes to the Trash after you type DELETE. Anything advised Keep, protected places, and git projects holding anything not uploaded (including files left out on purpose, such as data or settings) cannot be ticked.
 
 | Group | Examples | What happens |
 |---|---|---|

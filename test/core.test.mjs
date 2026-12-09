@@ -338,3 +338,22 @@ test('an app can be moved to the Trash, but only from the apps folder', () => {
   assert.equal(wipe(h, app).status, 'trashed');
   assert.ok(has('.Trash/Old.app/bin'));
 });
+
+test('files left out of uploads also block removal, but rebuildable ones do not', () => {
+  const { h, put } = home();
+  put('proj/a.txt', 'a');
+  put('proj/.gitignore', 'data/\nnode_modules/\n.DS_Store\n');
+  const repo = path.join(h, 'proj');
+  const remote = path.join(h, 'remote.git');
+  git(h, 'init', '-q', '--bare', remote);
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'one');
+  git(repo, 'remote', 'add', 'origin', remote);
+  git(repo, 'push', '-q', 'origin', 'main');
+  put('proj/node_modules/m.js');
+  put('proj/.DS_Store');
+  assert.equal(check(h, 'proj').reason, null);
+  put('proj/data/readings.csv');
+  assert.match(check(h, 'proj').reason, /not saved or uploaded/);
+});
