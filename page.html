@@ -555,7 +555,7 @@ function renderChat() {
   if (!messages.length)
     log.append(el('p', { className: 'mute note', textContent: 'Ask anything. The assistant explains; only your ticks and confirmation remove things.' }));
   else if (messages[messages.length - 1].who === 'you') {
-    const slow = el('p', { className: 'mute', hidden: true, textContent: 'Still waiting. If you started this page from Terminal, no assistant is connected.' });
+    const slow = el('p', { className: 'mute', hidden: true, textContent: 'Still waiting. Your message is saved. The assistant may be busy with another task, or not connected: check the window where you typed /storage-coach.' });
     log.append(el('div', { className: 'note' }, el('div', { className: 'bubble' }, dots()), slow));
     setTimeout(() => { slow.hidden = false; log.scrollTop = log.scrollHeight; }, 20000);
   }

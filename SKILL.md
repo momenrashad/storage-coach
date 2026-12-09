@@ -21,10 +21,10 @@ node $SKILL/server.mjs serve --open
 3. Watch for page messages with Monitor, so they wake you:
 
 ```sh
-tail -n 0 -F <session>/events.jsonl
+tail -n +1 -F <session>/events.jsonl
 ```
 
-When the watch expires, start it again and answer anything in `<session>/threads.json` whose last message is from `you`. No Monitor tool: read that file while the user is on the page.
+`-n +1` reads from the first line, so a message sent before the watch started is not lost. The same applies when the watch expires and you start it again: lines may repeat, so act on a `chat` or `question` only if its thread in `<session>/threads.json` still ends with a message from `you`, and on `investigate` only while its status is `working`. No Monitor tool: read that file while the user is on the page.
 
 ## While it runs
 
