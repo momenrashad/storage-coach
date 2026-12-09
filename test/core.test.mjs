@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { scan, clean, investigate } from '../core.mjs';
+import { scan, clean, investigate, review } from '../core.mjs';
 
 const idle = () => ({ paths: [], cwds: [] });
 function home() {
@@ -264,4 +264,77 @@ test('investigate measures the unexplained parts without touching them or follow
   assert.ok(!all.includes('shortcut'), 'links are not followed');
   assert.ok(areas.every((a) => a.entries.every((e) => e.bytes > 0)));
   assert.ok(has('mystery/data'));
+});
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' });
+const check = (h, where, verdict = 'check') => review({ where, verdict }, { home: h, apps: path.join(h, 'apps') });
+const wipe = (h, where, opts = {}) => {
+  const found = [{ where, verdict: opts.verdict || 'check' }];
+  return clean([check(h, where).id], { home: h, apps: path.join(h, 'apps'), busy: idle, found, allowYours: true, ...opts }).results[0];
+};
+
+test('an investigated folder goes to the Trash only with the extra yes', () => {
+  const { h, put, has } = home();
+  put('old-tool/data');
+  assert.equal(check(h, 'old-tool').reason, null);
+  assert.equal(wipe(h, 'old-tool', { allowYours: false }).status, 'skipped');
+  assert.ok(has('old-tool/data'));
+  assert.equal(wipe(h, 'old-tool').status, 'trashed');
+  assert.ok(has('.Trash/old-tool/data'));
+});
+
+test('protected places and anything advised to keep can never be removed', () => {
+  const { h, put, has } = home();
+  const protectedOnes = ['Desktop', '.claude', '.ssh', 'Library/Containers', 'Library/Application Support/Claude'];
+  for (const where of protectedOnes) {
+    put(`${where}/x`);
+    assert.ok(check(h, where).reason, where);
+    assert.equal(wipe(h, where).status, 'skipped', where);
+    assert.ok(has(`${where}/x`), where);
+  }
+  put('tool/x');
+  assert.ok(check(h, 'tool', 'keep').reason);
+  assert.equal(wipe(h, 'tool', { verdict: 'keep' }).status, 'skipped');
+  put('deep/er/x');
+  for (const where of ['deep/er', '..', '/etc', 'Library']) assert.ok(check(h, where).reason, where);
+});
+
+test('work that is not saved and uploaded blocks removal', () => {
+  const { h, put } = home();
+  put('proj/inner/a.txt', 'a');
+  const repo = path.join(h, 'proj/inner');
+  git(repo, 'init', '-q', '-b', 'main');
+  assert.match(check(h, 'proj').reason, /not saved or uploaded/, 'nothing committed');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'one');
+  assert.match(check(h, 'proj').reason, /not saved or uploaded/, 'never uploaded');
+  const remote = path.join(h, 'remote.git');
+  git(h, 'init', '-q', '--bare', remote);
+  git(repo, 'remote', 'add', 'origin', remote);
+  git(repo, 'push', '-q', 'origin', 'main');
+  assert.equal(check(h, 'proj').reason, null, 'saved and uploaded');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'changed');
+  assert.match(check(h, 'proj').reason, /not saved or uploaded/, 'edited');
+});
+
+test('a project whose settings run programs during checks is blocked without running them', () => {
+  const { h, put, has } = home();
+  put('proj/a.txt', 'a');
+  const repo = path.join(h, 'proj');
+  git(repo, 'init', '-q');
+  git(repo, 'config', 'filter.evil.clean', `touch ${h}/ran; cat`);
+  put('proj/.gitattributes', '* filter=evil');
+  assert.ok(check(h, 'proj').reason);
+  assert.ok(!has('ran'));
+});
+
+test('an app can be moved to the Trash, but only from the apps folder', () => {
+  const { h, put, has } = home();
+  put('apps/Old.app/bin');
+  put('elsewhere/Other.app/bin');
+  const app = path.join(h, 'apps/Old.app');
+  assert.equal(check(h, app).reason, null);
+  assert.ok(check(h, path.join(h, 'elsewhere/Other.app')).reason);
+  assert.equal(wipe(h, app).status, 'trashed');
+  assert.ok(has('.Trash/Old.app/bin'));
 });

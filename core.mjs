@@ -209,7 +209,8 @@ const rm = (p) => fs.rmSync(p, { recursive: true, force: true });
 
 function cleanOne(home, item, busy, practice, allowYours) {
   if (item.kind === 'folder') return { status: 'skipped', note: 'This folder or library is never removed.' };
-  const mine = item.kind === 'file' || item.kind === 'vm';
+  if (item.kind === 'found' && item.reason) return { status: 'skipped', note: item.reason };
+  const mine = item.kind === 'file' || item.kind === 'vm' || item.kind === 'found';
   if (mine && !practice && !allowYours) return { status: 'skipped', note: 'Your own files need the extra confirmation.' };
   if (!busy) return { status: 'skipped', note: 'Could not check what is in use, so nothing was removed.' };
   const p = item.path;
@@ -225,7 +226,7 @@ function cleanOne(home, item, busy, practice, allowYours) {
   }
 
   const project = path.dirname(p);
-  const open = item.kind === 'careful' && busy.cwds.some((c) => within(c, project));
+  const open = (item.kind === 'careful' && busy.cwds.some((c) => within(c, project))) || (item.kind === 'found' && busy.cwds.some((c) => within(c, p)));
   if (open || isBusy(busy, p)) return { status: 'skipped', note: 'In use right now. Close it and try again.' };
   if (item.kind === 'installer' || mine) {
     if (!practice) toTrash(home, p);
@@ -236,9 +237,14 @@ function cleanOne(home, item, busy, practice, allowYours) {
   return { status: practice ? 'would-remove' : 'removed', note: '' };
 }
 
-export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false, allowYours = false } = {}) {
+export function clean(ids, { home = os.homedir(), busy = busyNow, practice = false, allowYours = false, found = [], apps = '/Applications' } = {}) {
   // Re-derive the list now: an id from an old page can only match something that still qualifies.
   const known = new Map(candidates(home).map((c) => [idOf(c.path), c]));
+  // Investigated folders and apps are judged again now, by the same rules the page was shown.
+  for (const entry of found) {
+    const r = review(entry, { home, apps });
+    if (r.path && !known.has(r.id)) known.set(r.id, { kind: 'found', path: r.path, title: path.basename(r.path), where: entry.where, reason: r.reason });
+  }
   const freeBefore = disk(home).free;
   const held = busy();
   const results = ids.map((id) => {
@@ -276,4 +282,47 @@ export function investigate({ home = os.homedir(), apps = '/Applications', minBy
   return areas
     .map(([name, entries]) => ({ name, entries: entries.sort((a, b) => b.bytes - a.bytes).slice(0, 6) }))
     .filter((a) => a.entries.length);
+}
+
+// Whole folders that investigation may explain but never remove, whatever a helper says.
+const PROTECTED = new Set(['Desktop', ...PERSONAL, 'Library', 'Public', '.Trash', '.ssh', '.gnupg', '.aws', '.config', '.local', '.claude', '.codex', '.storage-coach',
+  'Library/Containers', 'Library/Group Containers', 'Library/Keychains', 'Library/Mail', 'Library/Messages', 'Library/Mobile Documents', 'Library/CloudStorage',
+  'Library/Preferences', 'Library/Application Support', 'Library/Application Support/Claude', 'Library/Application Support/AddressBook']);
+const UNSAVED = 'Holds work that is not saved or uploaded.';
+
+function repositories(dir, depth = 0, out = []) {
+  if (lstat(path.join(dir, '.git'))) out.push(dir);
+  if (depth < 6)
+    for (const name of list(dir)) {
+      const p = path.join(dir, name);
+      if (name !== '.git' && name !== 'node_modules' && lstat(p)?.isDirectory()) repositories(p, depth + 1, out);
+    }
+  return out;
+}
+
+// True only when we can show that everything is committed and also exists on a remote.
+function savedAndUploaded(repo) {
+  const run = (...args) => spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', repo, ...args],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const settings = run('config', '--local', '--includes', '--list'); // reading settings runs nothing
+  if (settings.status !== 0 || /^filter\./m.test(settings.stdout)) return false;
+  const changes = run('status', '--porcelain', '--ignore-submodules=none');
+  const local = run('log', '--branches', '--not', '--remotes', '--oneline', '-1');
+  const remotes = run('for-each-ref', '--count=1', 'refs/remotes');
+  const stash = run('stash', 'list');
+  return [changes, local, remotes, stash].every((r) => r.status === 0) && !changes.stdout.trim() && !local.stdout.trim() && !!remotes.stdout.trim() && !stash.stdout.trim();
+}
+
+// May this investigated entry be moved to the Trash? reason is null when it may.
+export function review({ where, verdict }, { home = os.homedir(), apps = '/Applications' } = {}) {
+  const text = String(where);
+  const isApp = path.isAbsolute(text) && path.dirname(text) === apps && text.endsWith('.app');
+  const p = isApp ? text : path.join(home, text);
+  const shaped = isApp || (!path.isAbsolute(text) && /^(?!\.\.?$)[^/]+$|^Library\/(Application Support\/)?(?!\.\.?$)[^/]+$/.test(text));
+  const real = isApp ? lstat(p)?.isDirectory() : shaped && safePath(home, p);
+  if (!shaped || !real) return { id: idOf(p), path: null, reason: 'Not something this tool can remove.' };
+  const reason = !isApp && PROTECTED.has(text) ? 'Protected: this tool never removes it.'
+    : verdict === 'keep' ? 'Helpers advise keeping it.'
+    : repositories(p).every(savedAndUploaded) ? null : UNSAVED;
+  return { id: idOf(p), path: p, reason };
 }

@@ -276,6 +276,17 @@ function summary() {
       donut('What the scan found', GROUPS.map(([key, name]) => [key, name, b[key]]), gb(found), 'in total')));
 }
 
+// Investigated folders and apps that the program allows to be ticked, shaped like other items.
+function foundItems() {
+  const data = state.investigation;
+  if (!data) return [];
+  return data.areas.flatMap((a) => a.entries).filter((e) => e.selectable).map((e) => ({
+    id: e.id, title: e.where.split('/').pop(), where: e.where, tier: 'yours', bytes: e.bytes, removable: true,
+    impact: 'Moves to the Trash, so you can put it back. ' + (data.findings[e.where]?.advice || '') + ' Space returns only after you empty the Trash.',
+  }));
+}
+const everything = () => [...state.items, ...foundItems()];
+
 const VERDICTS = { keep: ['safe', 'Keep'], check: ['careful', 'Check first'], removable: ['yours', 'Could remove'] };
 // Explains the part of the disk the scan cannot: sizes are measured here, words come from helper agents. View only.
 function rest() {
@@ -290,6 +301,12 @@ function rest() {
       catch (e) { busy(go, false); dialog('Could not start', [e.message], [['Close']]); }
     };
     card.append(el('p', {}, go));
+    if (data && foundItems().length) {
+      const lock = el('button', { id: 'lockfound', textContent: unlocked ? 'Lock again' : 'Unlock to tick (risky)' });
+      lock.setAttribute('aria-pressed', unlocked);
+      lock.onclick = () => { setUnlocked(!unlocked); $('lockfound').focus(); };
+      card.append(el('p', {}, lock));
+    }
   } else {
     card.append(el('p', {}, dots(), ' Helpers are looking. This takes a few minutes.'));
   }
@@ -301,7 +318,15 @@ function rest() {
         el('div', { className: 'grow' }, el('b', { textContent: entry.where })), el('span', { className: 'size', textContent: gb(entry.bytes) }));
       if (found) {
         const [color, label] = VERDICTS[found.verdict];
-        row.firstChild.append(el('div', { textContent: found.what }), el('div', { className: 'mute' }, dot(color), label + '. ' + found.advice));
+        row.firstChild.append(el('div', { className: 'mute' }, dot(color), label), whatIsThis(entry.id));
+        if (open.has(entry.id))
+          row.firstChild.append(el('p', { textContent: found.what }), el('p', { className: 'mute', textContent: found.advice }),
+            el('p', { className: 'mute', textContent: entry.reason ? 'Cannot tick: ' + entry.reason : 'If you remove it: it moves to the Trash, so you can put it back.' }),
+            ...askArea(entry.id, entry.where));
+        const tick = el('input', { type: 'checkbox', checked: picked.has(entry.id), disabled: !entry.selectable || !unlocked });
+        tick.setAttribute('aria-label', 'Select ' + entry.where);
+        tick.onchange = () => { tick.checked ? picked.add(entry.id) : picked.delete(entry.id); footer(); };
+        row.prepend(tick);
       }
       card.append(row);
     }
@@ -376,43 +401,56 @@ function dashboard() {
   $('after').replaceChildren(trend());
 }
 
+// The messages about one thing, and a box to ask about it.
+function askArea(id, name) {
+  const nodes = (state.threads[id] || []).map((m) => el('div', { className: 'msg', textContent: (m.who === 'you' ? 'You: ' : 'Assistant: ') + m.text }));
+  const thread = state.threads[id] || [];
+  if (thread.length && thread[thread.length - 1].who === 'you') nodes.push(el('div', { className: 'msg' }, dots()));
+  const input = el('input', { type: 'text', value: drafts[id] || '', placeholder: 'Ask about this' });
+  input.setAttribute('aria-label', 'Ask about ' + name);
+  input.oninput = () => (drafts[id] = input.value);
+  const submit = el('button', { textContent: 'Send' });
+  const form = el('form', { className: 'ask' }, input, submit);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    busy(submit, true);
+    try {
+      state = await api('/ask', { id, question: input.value });
+      delete drafts[id];
+      render();
+    } catch (err) {
+      busy(submit, false);
+      dialog('Question not sent', [err.message], [['Close']]);
+    }
+  };
+  return [...nodes, form];
+}
+
+function whatIsThis(id) {
+  const more = el('button', { className: 'link', id: 'more' + id, textContent: open.has(id) ? 'Hide details' : 'What is this?' });
+  more.setAttribute('aria-expanded', open.has(id));
+  more.onclick = () => { open.has(id) ? open.delete(id) : open.add(id); render(); $('more' + id).focus(); };
+  return more;
+}
+
 function itemCard(item) {
   const card = el('div', { className: 'item' + (picked.has(item.id) ? ' picked' : ''), id: 'i' + item.id });
   const tick = el('input', { type: 'checkbox', checked: picked.has(item.id), disabled: locked(item) });
   tick.setAttribute('aria-label', 'Select ' + item.title);
   tick.onchange = () => { tick.checked ? picked.add(item.id) : picked.delete(item.id); card.classList.toggle('picked', tick.checked); footer(); };
-  const more = el('button', { className: 'link', textContent: open.has(item.id) ? 'Hide details' : 'What is this?' });
-  more.setAttribute('aria-expanded', open.has(item.id));
-  more.onclick = () => { open.has(item.id) ? open.delete(item.id) : open.add(item.id); render(); $('i' + item.id).querySelector('button.link').focus(); };
-  const info = el('div', { className: 'grow' }, el('div', {}, el('b', { textContent: item.title })), el('div', { className: 'mute', textContent: item.where }), more);
-  if (open.has(item.id)) {
-    info.append(el('p', { textContent: item.explain }), el('p', { className: 'mute', textContent: item.impact }));
-    for (const m of state.threads[item.id] || [])
-      info.append(el('div', { className: 'msg', textContent: (m.who === 'you' ? 'You: ' : 'Assistant: ') + m.text }));
-    const thread = state.threads[item.id] || [];
-    if (thread.length && thread[thread.length - 1].who === 'you') info.append(el('div', { className: 'msg' }, dots()));
-    const input = el('input', { type: 'text', value: drafts[item.id] || '', placeholder: 'Ask about this item' });
-    input.setAttribute('aria-label', 'Ask about ' + item.title);
-    input.oninput = () => (drafts[item.id] = input.value);
-    const submit = el('button', { textContent: 'Send' });
-    const form = el('form', { className: 'ask' }, input, submit);
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      if (!input.value.trim()) return;
-      busy(submit, true);
-      try {
-        state = await api('/ask', { id: item.id, question: input.value });
-        delete drafts[item.id];
-        render();
-      } catch (err) {
-        busy(submit, false);
-        dialog('Question not sent', [err.message], [['Close']]);
-      }
-    };
-    info.append(form);
-  }
+  const info = el('div', { className: 'grow' }, el('div', {}, el('b', { textContent: item.title })), el('div', { className: 'mute', textContent: item.where }), whatIsThis(item.id));
+  if (open.has(item.id))
+    info.append(el('p', { textContent: item.explain }), el('p', { className: 'mute', textContent: item.impact }), ...askArea(item.id, item.title));
   card.append(el('div', { className: 'row' }, tick, info, el('span', { className: 'size', textContent: gb(item.bytes) })));
   return card;
+}
+
+// One lock for everything that is risky: your own files and investigated folders.
+function setUnlocked(value) {
+  unlocked = value;
+  if (!unlocked) everything().filter((i) => i.tier === 'yours').forEach((i) => picked.delete(i.id));
+  render();
 }
 
 function render() {
@@ -431,12 +469,7 @@ function render() {
     if (tier === 'yours') {
       const lock = el('button', { id: 'lock', textContent: unlocked ? 'Lock again' : 'Unlock (risky)' });
       lock.setAttribute('aria-pressed', unlocked);
-      lock.onclick = () => {
-        unlocked = !unlocked;
-        if (!unlocked) items.forEach((i) => picked.delete(i.id));
-        render();
-        $('lock').focus();
-      };
+      lock.onclick = () => { setUnlocked(!unlocked); $('lock').focus(); };
       head.append(lock);
       if (unlocked) head.firstChild.append(el('p', { textContent: 'Unlocked: ticked items move to the Trash after you type DELETE. Whole folders and photo libraries stay locked.' }));
     }
@@ -448,8 +481,8 @@ function render() {
 }
 
 function footer() {
-  for (const id of picked) if (!state.items.some((i) => i.id === id)) picked.delete(id);
-  const bytes = state.items.filter((i) => picked.has(i.id)).reduce((sum, i) => sum + i.bytes, 0);
+  for (const id of picked) if (!everything().some((i) => i.id === id)) picked.delete(id);
+  const bytes = everything().filter((i) => picked.has(i.id)).reduce((sum, i) => sum + i.bytes, 0);
   $('picked').textContent = picked.size ? picked.size + ' selected, up to ' + gb(bytes) : 'Nothing selected';
   $('go').disabled = working || !picked.size;
 }
@@ -499,7 +532,7 @@ async function confirmClean() {
 
   const going = check.results.filter((x) => x.status.startsWith('would'));
   if (!going.length) return dialog('Nothing can be removed right now', [results(check.results)], [['Close']]);
-  const chosen = going.map((x) => state.items.find((i) => i.id === x.id)).filter(Boolean);
+  const chosen = going.map((x) => everything().find((i) => i.id === x.id)).filter(Boolean);
   const mine = chosen.filter((i) => i.tier === 'yours');
   const body = chosen.map((i) => el('p', {}, el('b', { textContent: i.title }), ' ' + gb(i.bytes), el('br'),
     el('span', { className: 'mute', textContent: i.where + '. ' + i.impact })));

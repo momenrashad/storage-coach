@@ -18,6 +18,6 @@
 - Report page after each clean.
 - Dashboard with disk split, biggest items and free space over time. Chat window answered by the assistant.
 - One-command install, started with /storage-coach.
-- Investigate button: sizes measured by the program, explanations by read-only helper agents, only on request.
+- Investigate button: sizes measured by the program, explanations by read-only helper agents, only on request. Explained entries can be moved to the Trash only where fixed rules allow.
 
 **Not in v1:** Windows, per-folder growth history, Arabic.

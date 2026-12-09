@@ -62,7 +62,7 @@ Pressing the button is the user asking for helper agents. `<session>/investigati
 node $SKILL/server.mjs findings --session <session> --text-file <session>/findings.json
 ```
 
-Advice only: nothing found this way can be removed from the page.
+Your verdicts are advice. The page lets the user tick `check` and `removable` entries only where the program's own rules allow, so use `keep` for anything that must not be offered.
 
 ## Rules
 

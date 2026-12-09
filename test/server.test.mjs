@@ -181,3 +181,33 @@ test('the author link never passes the secret page address along', async (t) => 
   const page = await (await get('/')).text();
   assert.match(page, /<a href="https:\/\/www\.linkedin\.com\/in\/momenrashad" target="_blank" rel="noopener noreferrer">/);
 });
+
+test('investigated folders can be ticked after helpers report, with the second confirmation', async (t) => {
+  const { get, post, home, session } = await boot(t, { minBytes: 1000 });
+  fs.mkdirSync(path.join(home, 'old-tool'));
+  fs.writeFileSync(path.join(home, 'old-tool/data'), 'x'.repeat(5000));
+  await post('/investigate', {});
+  findings({ session, list: [{ where: 'old-tool', what: 'Old.', advice: 'Check.', verdict: 'check' }] });
+  const entry = (await (await get('/state')).json()).investigation.areas.flatMap((a) => a.entries).find((e) => e.where === 'old-tool');
+  assert.equal(entry.selectable, true);
+  const no = await (await post('/clean', { ids: [entry.id], confirm: true })).json();
+  assert.equal(no.results[0].status, 'skipped');
+  const yes = await (await post('/clean', { ids: [entry.id], confirm: true, confirmYours: true })).json();
+  assert.equal(yes.results[0].status, 'trashed');
+  const after = (await (await get('/state')).json()).investigation.areas.flatMap((a) => a.entries).find((e) => e.where === 'old-tool');
+  assert.equal(after.selectable, false);
+});
+
+test('you can ask about an investigated folder too', async (t) => {
+  const { get, post, home, session, events } = await boot(t, { minBytes: 1000 });
+  fs.mkdirSync(path.join(home, 'Desktop'));
+  fs.writeFileSync(path.join(home, 'Desktop/data'), 'x'.repeat(5000));
+  await post('/investigate', {});
+  findings({ session, list: [{ where: 'Desktop', what: 'Your desk.', advice: 'Keep.', verdict: 'keep' }] });
+  const entry = (await (await get('/state')).json()).investigation.areas.flatMap((a) => a.entries).find((e) => e.where === 'Desktop');
+  assert.equal(entry.selectable, false);
+  assert.equal((await post('/ask', { id: entry.id, question: 'what is inside?' })).status, 200);
+  assert.deepEqual([events.at(-1).type, events.at(-1).where], ['question', 'Desktop']);
+  answer({ session, id: entry.id, text: 'Your projects.' });
+  assert.equal((await (await get('/state')).json()).threads[entry.id].length, 2);
+});

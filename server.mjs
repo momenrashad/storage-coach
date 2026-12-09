@@ -7,7 +7,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { scan, clean, busyNow, investigate } from './core.mjs';
+import { scan, clean, busyNow, investigate, review } from './core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The only files, besides the page itself, that the server will hand out.
@@ -78,6 +78,24 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
   };
   const token = crypto.randomBytes(16).toString('hex');
   let latest;
+  // Which investigated entries may be ticked. Checking git can be slow, so each answer is kept until the next clean.
+  const judged = new Map();
+  const investigation = () => {
+    const data = readInvestigation(session);
+    for (const entry of data?.areas.flatMap((a) => a.entries) || []) {
+      const f = data.findings[entry.where];
+      if (!f) continue;
+      const key = `${f.verdict}\n${entry.where}`;
+      if (!judged.has(key)) judged.set(key, review({ where: entry.where, verdict: f.verdict }, { home, apps }));
+      const r = judged.get(key);
+      Object.assign(entry, { id: r.id, selectable: !r.reason, reason: r.reason });
+    }
+    return data;
+  };
+  const foundList = () => {
+    const data = readInvestigation(session);
+    return Object.entries(data?.findings || {}).map(([where, f]) => ({ where, verdict: f.verdict }));
+  };
   let report = null;
   const historyFile = path.join(home, '.storage-coach', 'history.json');
   let history = [];
@@ -103,7 +121,7 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
       const given = req.method === 'GET' ? url.searchParams.get('t') : req.headers['x-token'];
       if (req.headers.host !== own || given !== token) return send(403, { error: 'not allowed' });
       if (req.headers.origin && req.headers.origin !== `http://${own}`) return send(403, { error: 'not allowed' });
-      const state = () => ({ ...latest, threads: readThreads(session), investigation: readInvestigation(session), hasReport: !!report, history });
+      const state = () => ({ ...latest, threads: readThreads(session), investigation: investigation(), hasReport: !!report, history });
 
       if (req.method === 'GET') {
         if (url.pathname === '/') return send(200, fs.readFileSync(path.join(here, 'page.html'), 'utf8').replaceAll('__TOKEN__', token), 'text/html');
@@ -140,7 +158,8 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
         return send(200, state());
       }
       if (url.pathname === '/ask') {
-        const item = latest.items.find((i) => i.id === body.id);
+        const entry = investigation()?.areas.flatMap((a) => a.entries).find((e) => e.id && e.id === body.id);
+        const item = latest.items.find((i) => i.id === body.id) || (entry && { id: entry.id, where: entry.where, tier: 'investigated', bytes: entry.bytes });
         const question = String(body.question || '').trim().slice(0, 500);
         if (!item || !question) return send(400, { error: 'item and question needed' });
         say(session, item.id, 'you', question);
@@ -151,10 +170,11 @@ export async function start({ home = os.homedir(), session, port = 0, busy = bus
         const practice = body.practice === true;
         if (!Array.isArray(body.ids) || !body.ids.length) return send(400, { error: 'pick at least one item' });
         if (!practice && body.confirm !== true) return send(400, { error: 'confirmation needed' });
-        const result = clean(body.ids.map(String), { home, busy, practice, allowYours: body.confirmYours === true });
+        const result = clean(body.ids.map(String), { home, busy, practice, allowYours: body.confirmYours === true, found: foundList(), apps });
         if (!practice) {
           report = reportHtml(result);
           fs.writeFileSync(path.join(session, 'report.html'), report);
+          judged.clear();
           rescan();
           emit({ type: 'cleaned', freeBefore: result.freeBefore, freeAfter: result.freeAfter, session });
         }
